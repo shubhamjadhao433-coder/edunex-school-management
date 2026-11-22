@@ -1,0 +1,6 @@
+{
+  "name": "EduNexOne",
+  "description": "Multi-School Management SaaS Platform for schools with multi-tenant isolation, school registration & verification, role-based dashboards, student/teacher management, attendance, fees, parent portal, and notifications.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

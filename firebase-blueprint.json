@@ -1,0 +1,351 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, preferences, and active school workspace context.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "activeSchoolId": { "type": "string" },
+        "activeSchoolName": { "type": "string" },
+        "activeSchoolOwnerId": { "type": "string" },
+        "activeRole": {
+          "type": "string",
+          "enum": ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL", "TEACHER", "ACCOUNTANT", "PARENT", "STUDENT"]
+        },
+        "language": { "type": "string", "enum": ["en", "hi"] },
+        "darkMode": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "email", "activeRole", "language", "darkMode", "createdAt", "updatedAt"]
+    },
+    "SubscriptionPlanConfig": {
+      "title": "SubscriptionPlanConfig",
+      "description": "Configurable SaaS subscription plan managed by Super Admin.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "nameEn": { "type": "string" },
+        "nameHi": { "type": "string" },
+        "monthlyPriceInr": { "type": "integer" },
+        "annualPriceInr": { "type": "integer" },
+        "maxStudents": { "type": "integer" },
+        "maxStaff": { "type": "integer" },
+        "featuresSummaryEn": { "type": "string" },
+        "featuresSummaryHi": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "code", "nameEn", "nameHi", "monthlyPriceInr", "annualPriceInr",
+        "maxStudents", "maxStaff", "featuresSummaryEn", "featuresSummaryHi",
+        "active", "createdAt", "updatedAt"
+      ]
+    },
+    "School": {
+      "title": "School",
+      "description": "Tenant school entity with registration, verification workflow, profile settings, DPDP consent, and subscription.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "ownerEmail": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "schoolLogoName": { "type": "string" },
+        "schoolType": { "type": "string" },
+        "registrationNumber": { "type": "string" },
+        "affiliationBoard": { "type": "string" },
+        "studentStrength": { "type": "integer" },
+        "address": { "type": "string" },
+        "district": { "type": "string" },
+        "city": { "type": "string" },
+        "state": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "principalName": { "type": "string" },
+        "contactPhone": { "type": "string" },
+        "contactEmail": { "type": "string" },
+        "verificationDocName": { "type": "string" },
+        "dpdpConsentAccepted": { "type": "boolean" },
+        "joinCode": { "type": "string" },
+        "subscriptionPlanId": { "type": "string" },
+        "subscriptionPlan": { "type": "string" },
+        "billingCycle": { "type": "string", "enum": ["MONTHLY", "ANNUAL"] },
+        "monthlyPriceInr": { "type": "integer" },
+        "subscriptionStatus": { "type": "string", "enum": ["TRIAL", "ACTIVE", "EXPIRED"] },
+        "verificationStatus": {
+          "type": "string",
+          "enum": ["PENDING", "UNDER_REVIEW", "MORE_INFO_REQUIRED", "APPROVED", "REJECTED", "SUSPENDED"]
+        },
+        "rejectionReason": { "type": "string" },
+        "reviewNotes": { "type": "string" },
+        "infoRequestMessage": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "workingDays": { "type": "string" },
+        "timeZone": { "type": "string" },
+        "notificationsEnabled": { "type": "boolean" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "ownerId", "schoolName", "schoolType", "registrationNumber", "affiliationBoard",
+        "studentStrength", "address", "district", "state", "pinCode", "principalName",
+        "contactPhone", "contactEmail", "verificationDocName", "dpdpConsentAccepted",
+        "joinCode", "subscriptionPlanId", "subscriptionPlan", "billingCycle", "monthlyPriceInr",
+        "subscriptionStatus", "verificationStatus", "memberUids", "createdAt", "updatedAt"
+      ]
+    },
+    "SchoolMembership": {
+      "title": "SchoolMembership",
+      "description": "School-scoped user membership and role assignment.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "memberUid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACTIVE", "SUSPENDED"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "memberUid", "displayName", "email", "role", "status", "createdAt", "updatedAt"]
+    },
+    "SchoolCodeLookup": {
+      "title": "SchoolCodeLookup",
+      "description": "Lookup index mapping a school join code to schoolId without exposing school PII.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["schoolId", "schoolName", "ownerId", "createdAt"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Enrolled student record isolated inside a school tenant.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "admissionNo": { "type": "string" },
+        "fullName": { "type": "string" },
+        "className": { "type": "string" },
+        "section": { "type": "string" },
+        "rollNumber": { "type": "integer" },
+        "parentName": { "type": "string" },
+        "parentPhone": { "type": "string" },
+        "parentEmail": { "type": "string" },
+        "parentUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "schoolId", "schoolOwnerId", "accessibleUids", "admissionNo", "fullName",
+        "className", "section", "rollNumber", "parentName", "parentPhone",
+        "status", "createdAt", "updatedAt"
+      ]
+    },
+    "Teacher": {
+      "title": "Teacher",
+      "description": "Teaching faculty record isolated inside a school tenant.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "employeeCode": { "type": "string" },
+        "fullName": { "type": "string" },
+        "subject": { "type": "string" },
+        "assignedClasses": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "monthlySalaryInr": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "ON_LEAVE"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "schoolId", "schoolOwnerId", "accessibleUids", "employeeCode", "fullName",
+        "subject", "assignedClasses", "phone", "email", "monthlySalaryInr",
+        "status", "createdAt", "updatedAt"
+      ]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily student attendance entry isolated inside a school tenant.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "className": { "type": "string" },
+        "section": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "status": { "type": "string", "enum": ["PRESENT", "ABSENT", "LATE"] },
+        "markedByName": { "type": "string" },
+        "parentUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "schoolId", "schoolOwnerId", "accessibleUids", "studentId", "studentName",
+        "className", "section", "dateKey", "status", "markedByName",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "FeeRecord": {
+      "title": "FeeRecord",
+      "description": "Student fee invoice, discount/late fee breakdown, payment verification status, and receipt.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "className": { "type": "string" },
+        "title": { "type": "string" },
+        "amountInr": { "type": "integer" },
+        "discountInr": { "type": "integer" },
+        "lateFeeInr": { "type": "integer" },
+        "dueDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "AWAITING_VERIFICATION", "PAID"] },
+        "receiptNumber": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "paymentReference": { "type": "string" },
+        "parentUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "schoolId", "schoolOwnerId", "accessibleUids", "studentId", "studentName",
+        "className", "title", "amountInr", "discountInr", "lateFeeInr",
+        "dueDate", "status", "createdAt", "updatedAt"
+      ]
+    },
+    "SchoolNotification": {
+      "title": "SchoolNotification",
+      "description": "School-wide or role-targeted notice/announcement.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "category": { "type": "string", "enum": ["ANNOUNCEMENT", "FEE_ALERT", "ATTENDANCE", "VERIFICATION"] },
+        "targetRole": { "type": "string", "enum": ["ALL", "TEACHER", "PARENT", "STUDENT", "ACCOUNTANT"] },
+        "senderName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "schoolId", "schoolOwnerId", "accessibleUids", "title", "message",
+        "category", "targetRole", "senderName", "createdAt", "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable platform and school activity audit entry including verification transitions.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorName": { "type": "string" },
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "action": { "type": "string" },
+        "details": { "type": "string" },
+        "reason": { "type": "string" },
+        "previousStatus": { "type": "string" },
+        "newStatus": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["actorUid", "actorName", "schoolId", "schoolName", "action", "details", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "School support ticket with assignment, internal notes, status lifecycle, and resolution tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "schoolId": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "subject": { "type": "string" },
+        "description": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["OPEN", "IN_PROGRESS", "WAITING_FOR_RESPONSE", "RESOLVED", "CLOSED"]
+        },
+        "assignedTo": { "type": "string" },
+        "internalNotes": { "type": "string" },
+        "resolvedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "schoolId", "schoolName", "subject", "description", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Per-user private profile, preferences, and active school workspace metadata."
+    },
+    "/subscription_plans/{planId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPlanConfig" },
+      "description": "Configurable SaaS subscription plans managed by Super Admin."
+    },
+    "/schools/{schoolId}": {
+      "schema": { "$ref": "#/entities/School" },
+      "description": "Registered school tenant documents."
+    },
+    "/schools/{schoolId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/SchoolMembership" },
+      "description": "School-scoped user memberships and role assignments."
+    },
+    "/school_codes/{code}": {
+      "schema": { "$ref": "#/entities/SchoolCodeLookup" },
+      "description": "Single-document lookup for joining a school by code."
+    },
+    "/schools/{schoolId}/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Student records isolated to a school tenant."
+    },
+    "/schools/{schoolId}/teachers/{teacherId}": {
+      "schema": { "$ref": "#/entities/Teacher" },
+      "description": "Teacher records isolated to a school tenant."
+    },
+    "/schools/{schoolId}/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily attendance records isolated to a school tenant."
+    },
+    "/schools/{schoolId}/fees/{feeId}": {
+      "schema": { "$ref": "#/entities/FeeRecord" },
+      "description": "Fee invoices and payment verification records isolated to a school tenant."
+    },
+    "/schools/{schoolId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/SchoolNotification" },
+      "description": "School announcements and notifications isolated to a school tenant."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable activity and verification audit logs."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Platform support tickets."
+    }
+  }
+}
