@@ -380,6 +380,16 @@ fun RoleDashboardScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(strings.addStudent)
                         }
+                        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.STAFF) }) {
+                            Icon(Icons.Filled.Badge, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(SchoolNavSection.STAFF.label(isHindi))
+                        }
+                        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.CLASSES) }) {
+                            Icon(Icons.Filled.Class, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(SchoolNavSection.CLASSES.label(isHindi))
+                        }
                         OutlinedButton(onClick = { onNavigateTab(MainTab.ATTENDANCE) }) {
                             Icon(Icons.Filled.FactCheck, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))

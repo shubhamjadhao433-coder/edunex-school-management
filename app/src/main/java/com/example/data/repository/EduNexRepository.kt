@@ -62,6 +62,8 @@ class EduNexRepository(
         return user.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true) && user.isEmailVerified
     }
 
+    fun firestoreInstance(): FirebaseFirestore = db
+
     private fun requireUserId(): String {
         return auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
@@ -1476,16 +1478,114 @@ class EduNexRepository(
             val schoolDoc = db.collection("schools").document(school.id)
             val batch = db.batch()
 
+            val ayId = "ay_2026_27"
+            val ayName = school.academicYear.ifBlank { "2026-27" }
+            batch.set(
+                schoolDoc.collection("academic_years").document(ayId),
+                mapOf(
+                    "schoolId" to school.id,
+                    "schoolOwnerId" to school.ownerId,
+                    "accessibleUids" to accessible,
+                    "name" to ayName,
+                    "startDate" to "2026-04-01",
+                    "endDate" to "2027-03-31",
+                    "isCurrent" to true,
+                    "status" to "ACTIVE",
+                    "archived" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            listOf(
+                listOf("sub_math", "Mathematics", "MATH", "Science & Math"),
+                listOf("sub_sci", "Science", "SCI", "Science & Math"),
+                listOf("sub_eng", "English", "ENG", "Languages")
+            ).forEach { sub ->
+                batch.set(
+                    schoolDoc.collection("subjects").document(sub[0]),
+                    mapOf(
+                        "schoolId" to school.id,
+                        "schoolOwnerId" to school.ownerId,
+                        "accessibleUids" to accessible,
+                        "name" to sub[1],
+                        "code" to sub[2],
+                        "department" to sub[3],
+                        "description" to "Core CBSE/State curriculum subject",
+                        "status" to "ACTIVE",
+                        "archived" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            listOf(
+                listOf("cls_8", "Class 8", "C8", "sample_tch_1", "Kavita Joshi"),
+                listOf("cls_9", "Class 9", "C9", "sample_tch_2", "Raghavendra Nair"),
+                listOf("cls_10", "Class 10", "C10", "sample_tch_2", "Raghavendra Nair")
+            ).forEach { cls ->
+                batch.set(
+                    schoolDoc.collection("classes").document(cls[0]),
+                    mapOf(
+                        "schoolId" to school.id,
+                        "schoolOwnerId" to school.ownerId,
+                        "accessibleUids" to accessible,
+                        "academicYearId" to ayId,
+                        "academicYearName" to ayName,
+                        "name" to cls[1],
+                        "code" to cls[2],
+                        "classTeacherId" to cls[3],
+                        "classTeacherName" to cls[4],
+                        "capacity" to 45L,
+                        "subjectIds" to listOf("sub_math", "sub_sci", "sub_eng"),
+                        "subjectNames" to listOf("Mathematics", "Science", "English"),
+                        "status" to "ACTIVE",
+                        "archived" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            listOf(
+                listOf("cls_8_a", "cls_8", "Class 8", "A", "a", "sample_tch_1", "Kavita Joshi"),
+                listOf("cls_9_b", "cls_9", "Class 9", "B", "b", "sample_tch_2", "Raghavendra Nair"),
+                listOf("cls_10_a", "cls_10", "Class 10", "A", "a", "sample_tch_2", "Raghavendra Nair")
+            ).forEach { sec ->
+                batch.set(
+                    schoolDoc.collection("sections").document(sec[0]),
+                    mapOf(
+                        "schoolId" to school.id,
+                        "schoolOwnerId" to school.ownerId,
+                        "accessibleUids" to accessible,
+                        "classId" to sec[1],
+                        "className" to sec[2],
+                        "academicYearId" to ayId,
+                        "academicYearName" to ayName,
+                        "name" to sec[3],
+                        "normalizedName" to sec[4],
+                        "classTeacherId" to sec[5],
+                        "classTeacherName" to sec[6],
+                        "capacity" to 40L,
+                        "status" to "ACTIVE",
+                        "archived" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
             val s1 = schoolDoc.collection("students").document("sample_stu_1")
             val s2 = schoolDoc.collection("students").document("sample_stu_2")
             val s3 = schoolDoc.collection("students").document("sample_stu_3")
             val s4 = schoolDoc.collection("students").document("sample_stu_4")
 
             val sampleStudents = listOf(
-                s1 to listOf("ADM-2401", "Aarav Deshmukh", "Class 8", "A", 1L, "Sunil Deshmukh", "9823011223"),
-                s2 to listOf("ADM-2402", "Ananya Sharma", "Class 8", "A", 2L, "Priya Sharma", "9823044556"),
-                s3 to listOf("ADM-2403", "Kabir Verma", "Class 9", "B", 5L, "Rajesh Verma", "9823077889"),
-                s4 to listOf("ADM-2404", "Diya Kulkarni", "Class 10", "A", 3L, "Meera Kulkarni", "9823099001")
+                s1 to listOf("ADM-2401", "Aarav Deshmukh", "Class 8", "A", 1L, "Sunil Deshmukh", "9823011223", "cls_8", "cls_8_a", "Male"),
+                s2 to listOf("ADM-2402", "Ananya Sharma", "Class 8", "A", 2L, "Priya Sharma", "9823044556", "cls_8", "cls_8_a", "Female"),
+                s3 to listOf("ADM-2403", "Kabir Verma", "Class 9", "B", 5L, "Rajesh Verma", "9823077889", "cls_9", "cls_9_b", "Male"),
+                s4 to listOf("ADM-2404", "Diya Kulkarni", "Class 10", "A", 3L, "Meera Kulkarni", "9823099001", "cls_10", "cls_10_a", "Female")
             )
             sampleStudents.forEach { (ref, info) ->
                 batch.set(
@@ -1500,8 +1600,38 @@ class EduNexRepository(
                         "section" to info[3],
                         "rollNumber" to info[4],
                         "parentName" to info[5],
+                        "fatherName" to info[5],
                         "parentPhone" to info[6],
+                        "academicYearId" to ayId,
+                        "academicYear" to ayName,
+                        "classId" to info[7],
+                        "sectionId" to info[8],
+                        "gender" to info[9],
+                        "nationality" to "Indian",
+                        "admissionDate" to todayKey,
+                        "archived" to false,
                         "status" to "ACTIVE",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.set(
+                    schoolDoc.collection("student_enrollments").document("${ref.id}_$ayId"),
+                    mapOf(
+                        "schoolId" to school.id,
+                        "schoolOwnerId" to school.ownerId,
+                        "accessibleUids" to accessible,
+                        "studentId" to ref.id,
+                        "studentName" to info[1],
+                        "admissionNo" to info[0],
+                        "academicYearId" to ayId,
+                        "academicYearName" to ayName,
+                        "classId" to info[7],
+                        "className" to info[2],
+                        "sectionId" to info[8],
+                        "sectionName" to info[3],
+                        "rollNumber" to info[4],
+                        "status" to "ENROLLED",
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -1519,10 +1649,17 @@ class EduNexRepository(
                     "employeeCode" to "TCH-101",
                     "fullName" to "Kavita Joshi",
                     "subject" to "Mathematics",
+                    "assignedSubjects" to "Mathematics",
                     "assignedClasses" to "Class 8-A, Class 9-B",
+                    "department" to "Science & Math",
+                    "designation" to "Senior PGT",
+                    "qualification" to "M.Sc., B.Ed.",
+                    "experienceYears" to 8L,
+                    "joiningDate" to "2020-06-15",
                     "phone" to "9811223344",
                     "email" to "kavita@school.edu.in",
                     "monthlySalaryInr" to 42000L,
+                    "archived" to false,
                     "status" to "ACTIVE",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1537,10 +1674,60 @@ class EduNexRepository(
                     "employeeCode" to "TCH-102",
                     "fullName" to "Raghavendra Nair",
                     "subject" to "Science",
+                    "assignedSubjects" to "Science",
                     "assignedClasses" to "Class 9-B, Class 10-A",
+                    "department" to "Science & Math",
+                    "designation" to "HOD Science",
+                    "qualification" to "M.Sc. Physics, B.Ed.",
+                    "experienceYears" to 11L,
+                    "joiningDate" to "2018-04-10",
                     "phone" to "9811556677",
                     "email" to "raghav@school.edu.in",
                     "monthlySalaryInr" to 45000L,
+                    "archived" to false,
+                    "status" to "ACTIVE",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            batch.set(
+                schoolDoc.collection("staff").document("sample_stf_1"),
+                mapOf(
+                    "schoolId" to school.id,
+                    "schoolOwnerId" to school.ownerId,
+                    "accessibleUids" to accessible,
+                    "employeeCode" to "STF-201",
+                    "fullName" to "Suresh Kulkarni",
+                    "category" to "ACCOUNTANT",
+                    "department" to "Finance & Accounts",
+                    "designation" to "Senior Accountant",
+                    "phone" to "9822001144",
+                    "email" to "accounts@school.edu.in",
+                    "joiningDate" to "2021-07-01",
+                    "monthlySalaryInr" to 34000L,
+                    "archived" to false,
+                    "status" to "ACTIVE",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.set(
+                schoolDoc.collection("staff").document("sample_stf_2"),
+                mapOf(
+                    "schoolId" to school.id,
+                    "schoolOwnerId" to school.ownerId,
+                    "accessibleUids" to accessible,
+                    "employeeCode" to "STF-202",
+                    "fullName" to "Meenakshi Iyer",
+                    "category" to "LIBRARIAN",
+                    "department" to "Library",
+                    "designation" to "Chief Librarian",
+                    "phone" to "9822005588",
+                    "email" to "library@school.edu.in",
+                    "joiningDate" to "2022-04-12",
+                    "monthlySalaryInr" to 28000L,
+                    "archived" to false,
                     "status" to "ACTIVE",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()

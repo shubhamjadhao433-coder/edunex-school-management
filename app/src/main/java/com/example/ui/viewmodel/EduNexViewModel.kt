@@ -3,25 +3,44 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.AcademicYear
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.AuditLog
 import com.example.data.model.BillingCycle
+import com.example.data.model.ClassSection
 import com.example.data.model.FeeRecord
+import com.example.data.model.FeeStatus
+import com.example.data.model.IdCardRecord
 import com.example.data.model.MembershipStatus
 import com.example.data.model.NotificationCategory
+import com.example.data.model.ParentLinkStatus
+import com.example.data.model.ParentProfile
+import com.example.data.model.ParentStudentLink
 import com.example.data.model.PendingAuthAction
+import com.example.data.model.PersonDocument
+import com.example.data.model.Phase3Permissions
 import com.example.data.model.SavedSchoolTenant
 import com.example.data.model.School
+import com.example.data.model.SchoolClass
 import com.example.data.model.SchoolMembership
 import com.example.data.model.SchoolNavSection
 import com.example.data.model.SchoolNotification
+import com.example.data.model.StaffCategory
+import com.example.data.model.StaffMember
 import com.example.data.model.Student
+import com.example.data.model.StudentEnrollment
+import com.example.data.model.StudentMedicalNote
+import com.example.data.model.StudentPromotionRecord
+import com.example.data.model.StudentTransferRecord
+import com.example.data.model.SubjectItem
 import com.example.data.model.SubscriptionPlanConfig
 import com.example.data.model.SubscriptionStatus
 import com.example.data.model.SuperAdminSection
 import com.example.data.model.SupportTicket
 import com.example.data.model.Teacher
+import com.example.data.model.TeacherClassAssignment
+import com.example.data.model.TeacherSubjectAssignment
 import com.example.data.model.TenantAuthValidator
 import com.example.data.model.TicketStatus
 import com.example.data.model.UserProfile
@@ -30,6 +49,7 @@ import com.example.data.model.VerificationStatus
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.UserPreferences
 import com.example.data.repository.EduNexRepository
+import com.example.data.repository.Phase3Repository
 import com.example.localization.AppLanguage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -73,7 +93,8 @@ enum class MainTab {
 class EduNexViewModel(
     private val repository: EduNexRepository,
     private val preferences: UserPreferences,
-    private val currentUserId: String
+    private val currentUserId: String,
+    private val phase3Repo: Phase3Repository = Phase3Repository(repository.firestoreInstance())
 ) : ViewModel() {
 
     private companion object {
@@ -93,11 +114,22 @@ class EduNexViewModel(
     private val _superAdminSection = MutableStateFlow(SuperAdminSection.OVERVIEW)
     val superAdminSection: StateFlow<SuperAdminSection> = _superAdminSection.asStateFlow()
 
+    private val _selectedStudentIdForProfile = MutableStateFlow<String?>(null)
+    val selectedStudentIdForProfile: StateFlow<String?> = _selectedStudentIdForProfile.asStateFlow()
+
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents = _snackbarEvents.asSharedFlow()
+
+    fun emitSnackbar(message: String) {
+        _snackbarEvents.tryEmit(message)
+    }
+
+    fun openStudentProfile(studentId: String?) {
+        _selectedStudentIdForProfile.value = studentId
+    }
 
     val appSettings: StateFlow<AppSettings> = preferences.settingsFlow
         .stateIn(
@@ -191,6 +223,16 @@ class EduNexViewModel(
     private val activeSchoolIdFlow: Flow<String?> =
         activeSchool.map { it?.id }.distinctUntilChanged()
 
+    private val activeRoleFlow: Flow<UserRole> =
+        userProfileState.map { state ->
+            val raw = (state as? UiState.Success)?.data?.activeRole
+            val parsed = UserRole.fromRaw(raw)
+            if (parsed == UserRole.SUPER_ADMIN && !isSuperAdminAccount) UserRole.SCHOOL_OWNER else parsed
+        }.distinctUntilChanged()
+
+    private val schoolAndRoleFlow: Flow<Pair<String?, UserRole>> =
+        combine(activeSchoolIdFlow, activeRoleFlow) { id, role -> id to role }.distinctUntilChanged()
+
     val schoolMembersState: StateFlow<UiState<List<SchoolMembership>>> =
         activeSchoolKeyFlow.flatMapLatest { pair ->
             if (pair == null) flowOf(UiState.Success(emptyList()))
@@ -203,9 +245,14 @@ class EduNexViewModel(
         )
 
     val studentsState: StateFlow<UiState<List<Student>>> =
-        activeSchoolIdFlow.flatMapLatest { schoolId ->
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
             if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
-            else repository.observeStudents(schoolId, currentUserId).toUiStateFlow("Failed to load students")
+            else if (role == UserRole.PARENT) {
+                phase3Repo.observeLinkedStudentsForParent(schoolId, currentUserId)
+                    .toUiStateFlow("Failed to load linked students")
+            } else {
+                repository.observeStudents(schoolId, currentUserId).toUiStateFlow("Failed to load students")
+            }
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -213,14 +260,130 @@ class EduNexViewModel(
         )
 
     val teachersState: StateFlow<UiState<List<Teacher>>> =
-        activeSchoolIdFlow.flatMapLatest { schoolId ->
-            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
-            else repository.observeTeachers(schoolId, currentUserId).toUiStateFlow("Failed to load teachers")
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            when {
+                schoolId.isNullOrBlank() -> flowOf(UiState.Success(emptyList()))
+                role in listOf(
+                    UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN,
+                    UserRole.PRINCIPAL, UserRole.ACCOUNTANT, UserRole.SUPER_ADMIN
+                ) -> repository.observeTeachers(schoolId, currentUserId).toUiStateFlow("Failed to load teachers")
+                role == UserRole.TEACHER -> phase3Repo.observeSelfTeacherRecord(schoolId, currentUserId)
+                    .toUiStateFlow("Failed to load teacher profile")
+                else -> flowOf(UiState.Success(emptyList()))
+            }
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading
         )
+
+    val staffState: StateFlow<UiState<List<StaffMember>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeStaff(schoolId, currentUserId, Phase3Permissions.canViewStaffDirectory(role))
+                .toUiStateFlow("Failed to load staff")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val academicYearsState: StateFlow<UiState<List<AcademicYear>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeAcademicYears(schoolId, currentUserId).toUiStateFlow("Failed to load academic years")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val subjectsState: StateFlow<UiState<List<SubjectItem>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeSubjects(schoolId, currentUserId).toUiStateFlow("Failed to load subjects")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val classesState: StateFlow<UiState<List<SchoolClass>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeClasses(schoolId, currentUserId).toUiStateFlow("Failed to load classes")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val sectionsState: StateFlow<UiState<List<ClassSection>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeSections(schoolId, currentUserId).toUiStateFlow("Failed to load sections")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val enrollmentsState: StateFlow<UiState<List<StudentEnrollment>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeEnrollments(schoolId, currentUserId, Phase3Permissions.canManageStudents(role))
+                .toUiStateFlow("Failed to load enrollments")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val teacherClassAssignmentsState: StateFlow<UiState<List<TeacherClassAssignment>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeTeacherClassAssignments(schoolId, currentUserId)
+                .toUiStateFlow("Failed to load teacher class assignments")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val teacherSubjectAssignmentsState: StateFlow<UiState<List<TeacherSubjectAssignment>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeTeacherSubjectAssignments(schoolId, currentUserId)
+                .toUiStateFlow("Failed to load teacher subject assignments")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val parentsState: StateFlow<UiState<List<ParentProfile>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeParents(schoolId, currentUserId, Phase3Permissions.canManageParentLinks(role))
+                .toUiStateFlow("Failed to load parents")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val parentLinksState: StateFlow<UiState<List<ParentStudentLink>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeParentStudentLinks(schoolId, currentUserId, Phase3Permissions.canManageParentLinks(role))
+                .toUiStateFlow("Failed to load parent links")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val medicalNotesState: StateFlow<UiState<List<StudentMedicalNote>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeMedicalNotes(schoolId, currentUserId, Phase3Permissions.canViewMedicalNotes(role))
+                .toUiStateFlow("Failed to load medical notes")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val studentDocumentsState: StateFlow<UiState<List<PersonDocument>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeStudentDocuments(schoolId, currentUserId, Phase3Permissions.canManageStudents(role))
+                .toUiStateFlow("Failed to load student documents")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val employeeDocumentsState: StateFlow<UiState<List<PersonDocument>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeEmployeeDocuments(schoolId, currentUserId, Phase3Permissions.canManageTeachers(role))
+                .toUiStateFlow("Failed to load employee documents")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val transfersState: StateFlow<UiState<List<StudentTransferRecord>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeTransfers(schoolId, currentUserId, Phase3Permissions.canManageStudents(role))
+                .toUiStateFlow("Failed to load transfer history")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val promotionsState: StateFlow<UiState<List<StudentPromotionRecord>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observePromotions(schoolId, currentUserId, Phase3Permissions.canManageStudents(role))
+                .toUiStateFlow("Failed to load promotion history")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val idCardsState: StateFlow<UiState<List<IdCardRecord>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase3Repo.observeIdCards(schoolId, currentUserId, Phase3Permissions.canManageStudents(role))
+                .toUiStateFlow("Failed to load ID cards")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
 
     val attendanceState: StateFlow<UiState<List<AttendanceRecord>>> =
         activeSchoolIdFlow.flatMapLatest { schoolId ->
@@ -327,6 +490,7 @@ class EduNexViewModel(
     }
 
     fun selectTab(tab: MainTab) {
+        _selectedStudentIdForProfile.value = null
         _selectedTab.value = tab
         when (tab) {
             MainTab.DASHBOARD -> _schoolSection.value = SchoolNavSection.DASHBOARD
@@ -340,6 +504,7 @@ class EduNexViewModel(
     }
 
     fun selectSchoolSection(section: SchoolNavSection) {
+        _selectedStudentIdForProfile.value = null
         _schoolSection.value = section
         _selectedTab.value = when (section) {
             SchoolNavSection.STUDENTS -> MainTab.STUDENTS
@@ -872,6 +1037,436 @@ class EduNexViewModel(
                 .onSuccess { _snackbarEvents.tryEmit("Sample campus records loaded") }
                 .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to load sample data") }
             _isBusy.value = false
+        }
+    }
+
+    // ==================== PHASE 3 MUTATIONS ====================
+
+    fun saveStudentFull(
+        school: School,
+        existingStudents: List<Student>,
+        editingStudent: Student?,
+        admissionNo: String,
+        fullName: String,
+        photoName: String?,
+        photoUri: String?,
+        dateOfBirth: String,
+        gender: String,
+        bloodGroup: String?,
+        nationality: String,
+        address: String,
+        pinCode: String,
+        admissionDate: String,
+        academicYearId: String,
+        academicYear: String,
+        classId: String,
+        className: String,
+        sectionId: String,
+        section: String,
+        rollNumber: Long,
+        previousSchool: String?,
+        previousClass: String?,
+        fatherName: String,
+        motherName: String,
+        guardianName: String?,
+        parentPhone: String,
+        secondaryPhone: String?,
+        parentEmail: String?,
+        relationship: String,
+        guardianAddress: String,
+        emergencyContact: String,
+        medicalAllergies: String,
+        medicalConditions: String,
+        medicalInstructions: String,
+        canWriteMedical: Boolean,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.saveStudentFull(
+                school, existingStudents, editingStudent, admissionNo, fullName, photoName, photoUri,
+                dateOfBirth, gender, bloodGroup, nationality, address, pinCode, admissionDate,
+                academicYearId, academicYear, classId, className, sectionId, section, rollNumber,
+                previousSchool, previousClass, fatherName, motherName, guardianName, parentPhone,
+                secondaryPhone, parentEmail, relationship, guardianAddress, emergencyContact,
+                medicalAllergies, medicalConditions, medicalInstructions, canWriteMedical
+            ).onSuccess {
+                _snackbarEvents.tryEmit(if (editingStudent == null) "Student $fullName admitted" else "Updated $fullName")
+                onSuccess()
+            }.onFailure {
+                _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save student")
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun archiveOrRestoreStudent(school: School, student: Student, archive: Boolean, reason: String = "") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.archiveOrRestoreStudent(school, student, archive, reason)
+                .onSuccess {
+                    _snackbarEvents.tryEmit(
+                        if (archive) "Archived ${student.fullName} (history preserved)" else "Restored ${student.fullName}"
+                    )
+                }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Action failed") }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveMedicalNote(
+        school: School,
+        student: Student,
+        allergies: String,
+        conditions: String,
+        emergencyInstructions: String,
+        doctorContact: String
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.saveMedicalNote(school, student, allergies, conditions, emergencyInstructions, doctorContact)
+                .onSuccess { _snackbarEvents.tryEmit("Saved restricted medical notes for ${student.fullName}") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save medical notes") }
+            _isBusy.value = false
+        }
+    }
+
+    fun transferStudent(
+        school: School,
+        student: Student,
+        newClassId: String,
+        newClassName: String,
+        newSectionId: String,
+        newSectionName: String,
+        newRollNumber: Long,
+        transferType: String,
+        reason: String,
+        markAsTransferredOut: Boolean
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.transferStudent(
+                school, student, newClassId, newClassName, newSectionId, newSectionName,
+                newRollNumber, transferType, reason, markAsTransferredOut
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Transferred ${student.fullName} to $newClassName-$newSectionName")
+            }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Transfer failed") }
+            _isBusy.value = false
+        }
+    }
+
+    fun promoteStudentsBatch(
+        school: School,
+        students: List<Student>,
+        enrollments: List<StudentEnrollment>,
+        targetYear: AcademicYear,
+        targetClassId: String,
+        targetClassName: String,
+        targetSectionId: String,
+        targetSectionName: String,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.promoteStudentsBatch(
+                school, students, enrollments, targetYear, targetClassId, targetClassName, targetSectionId, targetSectionName
+            ).onSuccess { count ->
+                _snackbarEvents.tryEmit("Promoted $count student(s) to $targetClassName-$targetSectionName (${targetYear.name})")
+                onComplete()
+            }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Promotion failed") }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveTeacherFull(
+        school: School,
+        existingTeachers: List<Teacher>,
+        existingStaff: List<StaffMember>,
+        editingTeacher: Teacher?,
+        employeeCode: String,
+        fullName: String,
+        photoName: String?,
+        photoUri: String?,
+        dateOfBirth: String,
+        gender: String,
+        phone: String,
+        email: String,
+        address: String,
+        qualification: String,
+        specialization: String,
+        experienceYears: Long,
+        joiningDate: String,
+        department: String,
+        designation: String,
+        assignedSubjects: String,
+        assignedClasses: String,
+        monthlySalaryInr: Long,
+        status: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.saveTeacherFull(
+                school, existingTeachers, existingStaff, editingTeacher, employeeCode, fullName,
+                photoName, photoUri, dateOfBirth, gender, phone, email, address, qualification,
+                specialization, experienceYears, joiningDate, department, designation, assignedSubjects,
+                assignedClasses, monthlySalaryInr, status
+            ).onSuccess {
+                _snackbarEvents.tryEmit(if (editingTeacher == null) "Teacher $fullName added" else "Updated $fullName")
+                onSuccess()
+            }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save teacher") }
+            _isBusy.value = false
+        }
+    }
+
+    fun archiveOrRestoreTeacher(school: School, teacher: Teacher, archive: Boolean) {
+        viewModelScope.launch {
+            phase3Repo.archiveOrRestoreTeacher(school, teacher, archive)
+                .onSuccess { _snackbarEvents.tryEmit(if (archive) "Archived ${teacher.fullName}" else "Restored ${teacher.fullName}") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Action failed") }
+        }
+    }
+
+    fun assignTeacherToClassAndSubjects(
+        school: School,
+        teacher: Teacher,
+        schoolClass: SchoolClass,
+        sectionName: String,
+        subjects: List<SubjectItem>,
+        isClassTeacher: Boolean
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.assignTeacherToClassAndSubjects(school, teacher, schoolClass, sectionName, subjects, isClassTeacher)
+                .onSuccess { _snackbarEvents.tryEmit("Assigned ${teacher.fullName} to ${schoolClass.name}-$sectionName") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Assignment failed") }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveStaffMember(
+        school: School,
+        existingStaff: List<StaffMember>,
+        existingTeachers: List<Teacher>,
+        editingStaff: StaffMember?,
+        employeeCode: String,
+        fullName: String,
+        category: StaffCategory,
+        department: String,
+        designation: String,
+        phone: String,
+        email: String,
+        address: String,
+        joiningDate: String,
+        photoName: String?,
+        photoUri: String?,
+        monthlySalaryInr: Long,
+        status: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.saveStaffMember(
+                school, existingStaff, existingTeachers, editingStaff, employeeCode, fullName, category,
+                department, designation, phone, email, address, joiningDate, photoName, photoUri, monthlySalaryInr, status
+            ).onSuccess {
+                _snackbarEvents.tryEmit(if (editingStaff == null) "Added ${fullName}" else "Updated $fullName")
+                onSuccess()
+            }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save staff") }
+            _isBusy.value = false
+        }
+    }
+
+    fun archiveOrRestoreStaff(school: School, staff: StaffMember, archive: Boolean) {
+        viewModelScope.launch {
+            phase3Repo.archiveOrRestoreStaff(school, staff, archive)
+                .onSuccess { _snackbarEvents.tryEmit(if (archive) "Archived ${staff.fullName}" else "Restored ${staff.fullName}") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Action failed") }
+        }
+    }
+
+    fun saveAcademicYear(
+        school: School,
+        existingYears: List<AcademicYear>,
+        editingYear: AcademicYear?,
+        name: String,
+        startDate: String,
+        endDate: String,
+        markCurrent: Boolean
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.saveAcademicYear(school, existingYears, editingYear, name, startDate, endDate, markCurrent)
+                .onSuccess { _snackbarEvents.tryEmit("Academic year $name saved") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save academic year") }
+            _isBusy.value = false
+        }
+    }
+
+    fun archiveAcademicYear(school: School, year: AcademicYear) {
+        viewModelScope.launch {
+            phase3Repo.archiveAcademicYear(school, year)
+                .onSuccess { _snackbarEvents.tryEmit("Archived ${year.name}") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to archive academic year") }
+        }
+    }
+
+    fun saveSubject(
+        school: School,
+        editingSubject: SubjectItem?,
+        name: String,
+        code: String,
+        department: String,
+        description: String
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.saveSubject(school, editingSubject, name, code, department, description)
+                .onSuccess { _snackbarEvents.tryEmit("Subject $name saved") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save subject") }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveSchoolClass(
+        school: School,
+        existingClasses: List<SchoolClass>,
+        editingClass: SchoolClass?,
+        academicYearId: String,
+        academicYearName: String,
+        name: String,
+        code: String,
+        classTeacher: Teacher?,
+        capacity: Long,
+        selectedSubjects: List<SubjectItem>
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.saveSchoolClass(
+                school, existingClasses, editingClass, academicYearId, academicYearName,
+                name, code, classTeacher, capacity, selectedSubjects
+            ).onSuccess { _snackbarEvents.tryEmit("Class $name saved") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save class") }
+            _isBusy.value = false
+        }
+    }
+
+    fun archiveSchoolClass(school: School, schoolClass: SchoolClass) {
+        viewModelScope.launch {
+            phase3Repo.archiveSchoolClass(school, schoolClass)
+                .onSuccess { _snackbarEvents.tryEmit("Archived ${schoolClass.name}") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Archive failed") }
+        }
+    }
+
+    fun saveClassSection(
+        school: School,
+        existingSections: List<ClassSection>,
+        editingSection: ClassSection?,
+        schoolClass: SchoolClass,
+        sectionName: String,
+        classTeacher: Teacher?,
+        capacity: Long
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.saveClassSection(school, existingSections, editingSection, schoolClass, sectionName, classTeacher, capacity)
+                .onSuccess { _snackbarEvents.tryEmit("Section ${schoolClass.name}-$sectionName saved") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save section") }
+            _isBusy.value = false
+        }
+    }
+
+    fun archiveClassSection(school: School, section: ClassSection) {
+        viewModelScope.launch {
+            phase3Repo.archiveClassSection(school, section)
+                .onSuccess { _snackbarEvents.tryEmit("Archived ${section.className}-${section.name}") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Archive failed") }
+        }
+    }
+
+    fun linkParentToStudent(
+        school: School,
+        student: Student,
+        existingLinks: List<ParentStudentLink>,
+        parentFullName: String,
+        parentPhone: String,
+        parentEmail: String,
+        secondaryGuardianName: String?,
+        secondaryGuardianPhone: String?,
+        parentUid: String?,
+        relationship: String,
+        isPrimaryGuardian: Boolean,
+        verifiedImmediately: Boolean
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.createOrLinkParentToStudent(
+                school, student, existingLinks, parentFullName, parentPhone, parentEmail,
+                secondaryGuardianName, secondaryGuardianPhone, parentUid, relationship,
+                isPrimaryGuardian, verifiedImmediately
+            ).onSuccess { _snackbarEvents.tryEmit("Linked $parentFullName to ${student.fullName}") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Parent linking failed") }
+            _isBusy.value = false
+        }
+    }
+
+    fun updateParentLinkStatus(
+        school: School,
+        link: ParentStudentLink,
+        student: Student?,
+        newStatus: ParentLinkStatus
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.updateParentLinkStatus(school, link, student, newStatus)
+                .onSuccess { _snackbarEvents.tryEmit("${link.parentName} -> ${link.studentName}: ${newStatus.name}") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Status update failed") }
+            _isBusy.value = false
+        }
+    }
+
+    fun uploadPersonDocument(
+        school: School,
+        isStudentDocument: Boolean,
+        ownerEntityId: String,
+        ownerName: String,
+        category: String,
+        fileName: String,
+        fileUri: String?,
+        restrictedAccess: Boolean,
+        extraAccessibleUids: List<String> = emptyList()
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase3Repo.uploadPersonDocument(
+                school, isStudentDocument, ownerEntityId, ownerName,
+                category, fileName, fileUri, restrictedAccess, extraAccessibleUids
+            ).onSuccess { _snackbarEvents.tryEmit("Uploaded document $fileName") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Document upload failed") }
+            _isBusy.value = false
+        }
+    }
+
+    fun recordIdCardIssuance(
+        school: School,
+        personType: String,
+        personId: String,
+        personName: String,
+        identifierCode: String,
+        subtitle: String,
+        academicYear: String,
+        contactPhone: String,
+        parentUids: List<String> = emptyList(),
+        onIssued: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            phase3Repo.recordIdCardIssuance(
+                school, personType, personId, personName, identifierCode,
+                subtitle, academicYear, contactPhone, parentUids
+            ).onSuccess { serial ->
+                _snackbarEvents.tryEmit("ID Card issued: $serial")
+                onIssued(serial)
+            }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to record ID card") }
         }
     }
 }

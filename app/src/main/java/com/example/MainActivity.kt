@@ -112,14 +112,17 @@ import com.example.ui.screens.ComingSoonModuleScreen
 import com.example.ui.screens.FeesScreen
 import com.example.ui.screens.MultiTenantSchoolPickerScreen
 import com.example.ui.screens.NoticesScreen
+import com.example.ui.screens.Phase3AcademicsScreen
+import com.example.ui.screens.Phase3StaffScreen
+import com.example.ui.screens.Phase3StudentsScreen
+import com.example.ui.screens.Phase3TeachersScreen
 import com.example.ui.screens.RoleDashboardScreen
 import com.example.ui.screens.SchoolOnboardingScreen
 import com.example.ui.screens.SchoolProfileScreen
 import com.example.ui.screens.SchoolSettingsScreen
 import com.example.ui.screens.SchoolSubscriptionScreen
-import com.example.ui.screens.StudentsScreen
+import com.example.ui.screens.StudentProfileScreen
 import com.example.ui.screens.SuperAdminSaaSScreen
-import com.example.ui.screens.TeachersScreen
 import com.example.ui.screens.WorkspaceSheet
 import com.example.ui.theme.EduNexTheme
 import com.example.ui.viewmodel.EduNexViewModel
@@ -297,7 +300,25 @@ fun AuthenticatedShell(
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val schoolSection by viewModel.schoolSection.collectAsStateWithLifecycle()
     val superAdminSection by viewModel.superAdminSection.collectAsStateWithLifecycle()
+    val selectedStudentIdForProfile by viewModel.selectedStudentIdForProfile.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+
+    val staffState by viewModel.staffState.collectAsStateWithLifecycle()
+    val academicYearsState by viewModel.academicYearsState.collectAsStateWithLifecycle()
+    val subjectsState by viewModel.subjectsState.collectAsStateWithLifecycle()
+    val classesState by viewModel.classesState.collectAsStateWithLifecycle()
+    val sectionsState by viewModel.sectionsState.collectAsStateWithLifecycle()
+    val enrollmentsState by viewModel.enrollmentsState.collectAsStateWithLifecycle()
+    val teacherClassAssignmentsState by viewModel.teacherClassAssignmentsState.collectAsStateWithLifecycle()
+    val teacherSubjectAssignmentsState by viewModel.teacherSubjectAssignmentsState.collectAsStateWithLifecycle()
+    val parentsState by viewModel.parentsState.collectAsStateWithLifecycle()
+    val parentLinksState by viewModel.parentLinksState.collectAsStateWithLifecycle()
+    val medicalNotesState by viewModel.medicalNotesState.collectAsStateWithLifecycle()
+    val studentDocumentsState by viewModel.studentDocumentsState.collectAsStateWithLifecycle()
+    val employeeDocumentsState by viewModel.employeeDocumentsState.collectAsStateWithLifecycle()
+    val transfersState by viewModel.transfersState.collectAsStateWithLifecycle()
+    val promotionsState by viewModel.promotionsState.collectAsStateWithLifecycle()
+    val idCardsState by viewModel.idCardsState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -359,6 +380,23 @@ fun AuthenticatedShell(
     val platformTeachers = (platformTeachersState as? UiState.Success)?.data.orEmpty()
     val platformFees = (platformFeesState as? UiState.Success)?.data.orEmpty()
 
+    val staffList = (staffState as? UiState.Success)?.data.orEmpty()
+    val academicYears = (academicYearsState as? UiState.Success)?.data.orEmpty()
+    val subjects = (subjectsState as? UiState.Success)?.data.orEmpty()
+    val classesList = (classesState as? UiState.Success)?.data.orEmpty()
+    val sectionsList = (sectionsState as? UiState.Success)?.data.orEmpty()
+    val enrollments = (enrollmentsState as? UiState.Success)?.data.orEmpty()
+    val teacherClassAssignments = (teacherClassAssignmentsState as? UiState.Success)?.data.orEmpty()
+    val teacherSubjectAssignments = (teacherSubjectAssignmentsState as? UiState.Success)?.data.orEmpty()
+    val parentsList = (parentsState as? UiState.Success)?.data.orEmpty()
+    val parentLinks = (parentLinksState as? UiState.Success)?.data.orEmpty()
+    val medicalNotes = (medicalNotesState as? UiState.Success)?.data.orEmpty()
+    val studentDocuments = (studentDocumentsState as? UiState.Success)?.data.orEmpty()
+    val employeeDocuments = (employeeDocumentsState as? UiState.Success)?.data.orEmpty()
+    val transfers = (transfersState as? UiState.Success)?.data.orEmpty()
+    val promotions = (promotionsState as? UiState.Success)?.data.orEmpty()
+    val idCards = (idCardsState as? UiState.Success)?.data.orEmpty()
+
     when {
         drawerState.isOpen -> BackHandler { scope.launch { drawerState.close() } }
         showSchoolPicker -> BackHandler { showSchoolPicker = false }
@@ -367,6 +405,7 @@ fun AuthenticatedShell(
             prefillSchoolName = ""
             prefillPrincipalName = ""
         }
+        selectedStudentIdForProfile != null -> BackHandler { viewModel.openStudentProfile(null) }
         selectedTab == MainTab.PLATFORM && superAdminSection != SuperAdminSection.OVERVIEW ->
             BackHandler { viewModel.selectSuperAdminSection(SuperAdminSection.OVERVIEW) }
         selectedTab != MainTab.PLATFORM && schoolSection != SchoolNavSection.DASHBOARD ->
@@ -402,6 +441,8 @@ fun AuthenticatedShell(
             UserRole.TEACHER -> listOf(
                 SchoolNavSection.DASHBOARD,
                 SchoolNavSection.STUDENTS,
+                SchoolNavSection.TEACHERS,
+                SchoolNavSection.CLASSES,
                 SchoolNavSection.ATTENDANCE,
                 SchoolNavSection.HOMEWORK,
                 SchoolNavSection.TIMETABLE,
@@ -411,6 +452,7 @@ fun AuthenticatedShell(
             )
             UserRole.ACCOUNTANT -> listOf(
                 SchoolNavSection.DASHBOARD,
+                SchoolNavSection.STAFF,
                 SchoolNavSection.FEES,
                 SchoolNavSection.SALARY,
                 SchoolNavSection.EXPENSES,
@@ -762,49 +804,309 @@ fun AuthenticatedShell(
 
                             else -> {
                                 val school = activeSchool!!
-                                when (schoolSection) {
-                                    SchoolNavSection.DASHBOARD -> {
-                                        RoleDashboardScreen(
-                                            isHindi = isHindi,
-                                            activeRole = activeRole,
-                                            school = school,
-                                            todayDateKey = viewModel.todayDateKey,
-                                            students = students,
-                                            teachers = teachers,
-                                            attendance = attendance,
-                                            fees = fees,
-                                            notifications = notices,
-                                            schoolMembers = schoolMembers,
-                                            auditLogs = auditLogs,
-                                            onNavigateTab = viewModel::selectTab,
-                                            onNavigateSection = viewModel::selectSchoolSection,
-                                            onLoadSampleData = { viewModel.loadSampleCampusData(school) },
-                                            onSubmitPaymentRef = { fee, method, ref -> viewModel.submitPaymentReference(school, fee, method, ref) },
-                                            onUpdateMemberStatus = { member, status -> viewModel.updateMemberStatus(school, member, status) },
-                                            onOpenSupportDialog = { showSupportDialog = true }
-                                        )
-                                    }
+                                val profileStudent = selectedStudentIdForProfile?.let { sid ->
+                                    students.firstOrNull { it.id == sid }
+                                }
+                                if (profileStudent != null) {
+                                    StudentProfileScreen(
+                                        isHindi = isHindi,
+                                        activeRole = activeRole,
+                                        school = school,
+                                        todayDateKey = viewModel.todayDateKey,
+                                        student = profileStudent,
+                                        allStudents = students,
+                                        academicYears = academicYears,
+                                        classes = classesList,
+                                        sections = sectionsList,
+                                        enrollments = enrollments,
+                                        attendance = attendance,
+                                        fees = fees,
+                                        parentLinks = parentLinks,
+                                        medicalNote = medicalNotes.firstOrNull { it.studentId == profileStudent.id },
+                                        documents = studentDocuments,
+                                        transfers = transfers,
+                                        promotions = promotions,
+                                        idCards = idCards,
+                                        onBack = { viewModel.openStudentProfile(null) },
+                                        onSaveStudentEdit = { ed, adm, name, pN, pU, dob, g, bg, nat, addr, pin, admD, ayId, ayN, cId, cN, sId, sN, roll, pSch, pCls, father, mother, guard, phone, sPhone, email, rel, gAddr, emerg, medA, medC, medI ->
+                                            viewModel.saveStudentFull(
+                                                school = school,
+                                                existingStudents = students,
+                                                editingStudent = ed,
+                                                admissionNo = adm,
+                                                fullName = name,
+                                                photoName = pN,
+                                                photoUri = pU,
+                                                dateOfBirth = dob,
+                                                gender = g,
+                                                bloodGroup = bg,
+                                                nationality = nat,
+                                                address = addr,
+                                                pinCode = pin,
+                                                admissionDate = admD,
+                                                academicYearId = ayId,
+                                                academicYear = ayN,
+                                                classId = cId,
+                                                className = cN,
+                                                sectionId = sId,
+                                                section = sN,
+                                                rollNumber = roll,
+                                                previousSchool = pSch,
+                                                previousClass = pCls,
+                                                fatherName = father,
+                                                motherName = mother,
+                                                guardianName = guard,
+                                                parentPhone = phone,
+                                                secondaryPhone = sPhone,
+                                                parentEmail = email,
+                                                relationship = rel,
+                                                guardianAddress = gAddr,
+                                                emergencyContact = emerg,
+                                                medicalAllergies = medA,
+                                                medicalConditions = medC,
+                                                medicalInstructions = medI,
+                                                canWriteMedical = com.example.data.model.Phase3Permissions.canEditMedicalNotes(activeRole)
+                                            )
+                                        },
+                                        onArchiveOrRestore = { stu, arch, reason -> viewModel.archiveOrRestoreStudent(school, stu, arch, reason) },
+                                        onSaveMedicalNote = { stu, a, c, i, doc -> viewModel.saveMedicalNote(school, stu, a, c, i, doc) },
+                                        onTransferStudent = { stu, cId, cN, sId, sN, roll, tType, reason, out ->
+                                            viewModel.transferStudent(school, stu, cId, cN, sId, sN, roll, tType, reason, out)
+                                        },
+                                        onLinkParentToStudent = { stu, pName, pPhone, pEmail, sName, sPhone, pUid, rel, isPrim, ver ->
+                                            viewModel.linkParentToStudent(school, stu, parentLinks, pName, pPhone, pEmail, sName, sPhone, pUid, rel, isPrim, ver)
+                                        },
+                                        onUploadDocument = { eid, eName, cat, fName, fUri, restr, extraUids ->
+                                            viewModel.uploadPersonDocument(school, true, eid, eName, cat, fName, fUri, restr, extraUids)
+                                        },
+                                        onRecordIdCardIssuance = { pType, pId, pName, idCode, sub, ay, phone, pUids, onDone ->
+                                            viewModel.recordIdCardIssuance(school, pType, pId, pName, idCode, sub, ay, phone, pUids, onDone)
+                                        },
+                                        onNotify = viewModel::emitSnackbar
+                                    )
+                                } else {
+                                    when (schoolSection) {
+                                        SchoolNavSection.DASHBOARD -> {
+                                            RoleDashboardScreen(
+                                                isHindi = isHindi,
+                                                activeRole = activeRole,
+                                                school = school,
+                                                todayDateKey = viewModel.todayDateKey,
+                                                students = students,
+                                                teachers = teachers,
+                                                attendance = attendance,
+                                                fees = fees,
+                                                notifications = notices,
+                                                schoolMembers = schoolMembers,
+                                                auditLogs = auditLogs,
+                                                onNavigateTab = viewModel::selectTab,
+                                                onNavigateSection = viewModel::selectSchoolSection,
+                                                onLoadSampleData = { viewModel.loadSampleCampusData(school) },
+                                                onSubmitPaymentRef = { fee, method, ref -> viewModel.submitPaymentReference(school, fee, method, ref) },
+                                                onUpdateMemberStatus = { member, status -> viewModel.updateMemberStatus(school, member, status) },
+                                                onOpenSupportDialog = { showSupportDialog = true }
+                                            )
+                                        }
 
-                                    SchoolNavSection.STUDENTS -> {
-                                        StudentsScreen(
-                                            isHindi = isHindi,
-                                            students = students,
-                                            onAdmitStudent = { adm, name, cls, sec, roll, pName, pPhone, pEmail ->
-                                                viewModel.admitStudent(school, adm, name, cls, sec, roll, pName, pPhone, pEmail)
-                                            }
-                                        )
-                                    }
+                                        SchoolNavSection.STUDENTS -> {
+                                            Phase3StudentsScreen(
+                                                isHindi = isHindi,
+                                                activeRole = activeRole,
+                                                school = school,
+                                                todayDateKey = viewModel.todayDateKey,
+                                                students = students,
+                                                academicYears = academicYears,
+                                                classes = classesList,
+                                                sections = sectionsList,
+                                                parents = parentsList,
+                                                parentLinks = parentLinks,
+                                                onOpenStudentProfile = { sid -> viewModel.openStudentProfile(sid) },
+                                                onSaveStudentFull = { ed, adm, name, pN, pU, dob, g, bg, nat, addr, pin, admD, ayId, ayN, cId, cN, sId, sN, roll, pSch, pCls, father, mother, guard, phone, sPhone, email, rel, gAddr, emerg, medA, medC, medI ->
+                                                    viewModel.saveStudentFull(
+                                                        school = school,
+                                                        existingStudents = students,
+                                                        editingStudent = ed,
+                                                        admissionNo = adm,
+                                                        fullName = name,
+                                                        photoName = pN,
+                                                        photoUri = pU,
+                                                        dateOfBirth = dob,
+                                                        gender = g,
+                                                        bloodGroup = bg,
+                                                        nationality = nat,
+                                                        address = addr,
+                                                        pinCode = pin,
+                                                        admissionDate = admD,
+                                                        academicYearId = ayId,
+                                                        academicYear = ayN,
+                                                        classId = cId,
+                                                        className = cN,
+                                                        sectionId = sId,
+                                                        section = sN,
+                                                        rollNumber = roll,
+                                                        previousSchool = pSch,
+                                                        previousClass = pCls,
+                                                        fatherName = father,
+                                                        motherName = mother,
+                                                        guardianName = guard,
+                                                        parentPhone = phone,
+                                                        secondaryPhone = sPhone,
+                                                        parentEmail = email,
+                                                        relationship = rel,
+                                                        guardianAddress = gAddr,
+                                                        emergencyContact = emerg,
+                                                        medicalAllergies = medA,
+                                                        medicalConditions = medC,
+                                                        medicalInstructions = medI,
+                                                        canWriteMedical = com.example.data.model.Phase3Permissions.canEditMedicalNotes(activeRole)
+                                                    )
+                                                },
+                                                onLinkParentToStudent = { stu, pName, pPhone, pEmail, sName, sPhone, pUid, rel, isPrim, ver ->
+                                                    viewModel.linkParentToStudent(school, stu, parentLinks, pName, pPhone, pEmail, sName, sPhone, pUid, rel, isPrim, ver)
+                                                },
+                                                onUpdateParentLinkStatus = { link, stu, st ->
+                                                    viewModel.updateParentLinkStatus(school, link, stu, st)
+                                                },
+                                                onNotify = viewModel::emitSnackbar
+                                            )
+                                        }
 
-                                    SchoolNavSection.TEACHERS -> {
-                                        TeachersScreen(
-                                            isHindi = isHindi,
-                                            teachers = teachers,
-                                            onAddTeacher = { code, name, subj, cls, phone, email, sal ->
-                                                viewModel.addTeacher(school, code, name, subj, cls, phone, email, sal)
-                                            },
-                                            onToggleStatus = { teacher -> viewModel.toggleTeacherStatus(school, teacher) }
-                                        )
-                                    }
+                                        SchoolNavSection.TEACHERS -> {
+                                            Phase3TeachersScreen(
+                                                isHindi = isHindi,
+                                                activeRole = activeRole,
+                                                school = school,
+                                                todayDateKey = viewModel.todayDateKey,
+                                                teachers = teachers,
+                                                staffMembers = staffList,
+                                                students = students,
+                                                attendance = attendance,
+                                                classes = classesList,
+                                                sections = sectionsList,
+                                                subjects = subjects,
+                                                teacherClassAssignments = teacherClassAssignments,
+                                                teacherSubjectAssignments = teacherSubjectAssignments,
+                                                employeeDocuments = employeeDocuments,
+                                                onSaveTeacherFull = { ed, code, name, pN, pU, dob, g, phone, email, addr, qual, spec, exp, joinD, dept, desig, subj, cls, sal, st ->
+                                                    viewModel.saveTeacherFull(
+                                                        school = school,
+                                                        existingTeachers = teachers,
+                                                        existingStaff = staffList,
+                                                        editingTeacher = ed,
+                                                        employeeCode = code,
+                                                        fullName = name,
+                                                        photoName = pN,
+                                                        photoUri = pU,
+                                                        dateOfBirth = dob,
+                                                        gender = g,
+                                                        phone = phone,
+                                                        email = email,
+                                                        address = addr,
+                                                        qualification = qual,
+                                                        specialization = spec,
+                                                        experienceYears = exp,
+                                                        joiningDate = joinD,
+                                                        department = dept,
+                                                        designation = desig,
+                                                        assignedSubjects = subj,
+                                                        assignedClasses = cls,
+                                                        monthlySalaryInr = sal,
+                                                        status = st
+                                                    )
+                                                },
+                                                onArchiveOrRestoreTeacher = { tch, arch -> viewModel.archiveOrRestoreTeacher(school, tch, arch) },
+                                                onAssignClassAndSubjects = { tch, cls, sec, subjs, isCt ->
+                                                    viewModel.assignTeacherToClassAndSubjects(school, tch, cls, sec, subjs, isCt)
+                                                },
+                                                onUploadEmployeeDoc = { eid, eName, cat, fName, fUri, restr ->
+                                                    viewModel.uploadPersonDocument(school, false, eid, eName, cat, fName, fUri, restr)
+                                                },
+                                                onRecordIdCard = { pType, pId, pName, idCode, sub, ay, phone, onDone ->
+                                                    viewModel.recordIdCardIssuance(school, pType, pId, pName, idCode, sub, ay, phone, emptyList(), onDone)
+                                                },
+                                                onNotify = viewModel::emitSnackbar
+                                            )
+                                        }
+
+                                        SchoolNavSection.STAFF -> {
+                                            Phase3StaffScreen(
+                                                isHindi = isHindi,
+                                                activeRole = activeRole,
+                                                school = school,
+                                                todayDateKey = viewModel.todayDateKey,
+                                                staffList = staffList,
+                                                teachers = teachers,
+                                                employeeDocuments = employeeDocuments,
+                                                onSaveStaff = { ed, code, name, cat, dept, desig, phone, email, addr, joinD, pN, pU, sal, st ->
+                                                    viewModel.saveStaffMember(
+                                                        school = school,
+                                                        existingStaff = staffList,
+                                                        existingTeachers = teachers,
+                                                        editingStaff = ed,
+                                                        employeeCode = code,
+                                                        fullName = name,
+                                                        category = cat,
+                                                        department = dept,
+                                                        designation = desig,
+                                                        phone = phone,
+                                                        email = email,
+                                                        address = addr,
+                                                        joiningDate = joinD,
+                                                        photoName = pN,
+                                                        photoUri = pU,
+                                                        monthlySalaryInr = sal,
+                                                        status = st
+                                                    )
+                                                },
+                                                onArchiveOrRestoreStaff = { stf, arch -> viewModel.archiveOrRestoreStaff(school, stf, arch) },
+                                                onUploadEmployeeDoc = { eid, eName, cat, fName, fUri, restr ->
+                                                    viewModel.uploadPersonDocument(school, false, eid, eName, cat, fName, fUri, restr)
+                                                },
+                                                onRecordIdCard = { pType, pId, pName, idCode, sub, ay, phone, onDone ->
+                                                    viewModel.recordIdCardIssuance(school, pType, pId, pName, idCode, sub, ay, phone, emptyList(), onDone)
+                                                },
+                                                onNotify = viewModel::emitSnackbar
+                                            )
+                                        }
+
+                                        SchoolNavSection.CLASSES -> {
+                                            Phase3AcademicsScreen(
+                                                isHindi = isHindi,
+                                                activeRole = activeRole,
+                                                school = school,
+                                                academicYears = academicYears,
+                                                classes = classesList,
+                                                sections = sectionsList,
+                                                subjects = subjects,
+                                                teachers = teachers,
+                                                students = students,
+                                                enrollments = enrollments,
+                                                promotions = promotions,
+                                                transfers = transfers,
+                                                onOpenStudentProfile = { sid -> viewModel.openStudentProfile(sid) },
+                                                onSaveAcademicYear = { ed, name, start, end, cur ->
+                                                    viewModel.saveAcademicYear(school, academicYears, ed, name, start, end, cur)
+                                                },
+                                                onArchiveAcademicYear = { ay -> viewModel.archiveAcademicYear(school, ay) },
+                                                onSaveSubject = { ed, name, code, dept, desc ->
+                                                    viewModel.saveSubject(school, ed, name, code, dept, desc)
+                                                },
+                                                onSaveSchoolClass = { ed, ayId, ayName, name, code, ct, cap, subjs ->
+                                                    viewModel.saveSchoolClass(school, classesList, ed, ayId, ayName, name, code, ct, cap, subjs)
+                                                },
+                                                onArchiveSchoolClass = { cls -> viewModel.archiveSchoolClass(school, cls) },
+                                                onSaveClassSection = { ed, cls, secName, ct, cap ->
+                                                    viewModel.saveClassSection(school, sectionsList, ed, cls, secName, ct, cap)
+                                                },
+                                                onArchiveClassSection = { sec -> viewModel.archiveClassSection(school, sec) },
+                                                onPromoteStudentsBatch = { stus, ay, cId, cN, sId, sN, onDone ->
+                                                    viewModel.promoteStudentsBatch(school, stus, enrollments, ay, cId, cN, sId, sN, onDone)
+                                                },
+                                                onTransferStudent = { stu, cId, cN, sId, sN, roll, tType, reason, out ->
+                                                    viewModel.transferStudent(school, stu, cId, cN, sId, sN, roll, tType, reason, out)
+                                                }
+                                            )
+                                        }
 
                                     SchoolNavSection.ATTENDANCE -> {
                                         AttendanceScreen(
@@ -928,6 +1230,7 @@ fun AuthenticatedShell(
                                             icon = schoolSectionIcon(schoolSection),
                                             onBackToDashboard = { viewModel.selectSchoolSection(SchoolNavSection.DASHBOARD) }
                                         )
+                                    }
                                     }
                                 }
                             }

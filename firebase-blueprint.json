@@ -296,6 +296,188 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
       },
       "required": ["userId", "schoolId", "schoolName", "subject", "description", "status", "createdAt", "updatedAt"]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "Non-teaching staff profile isolated inside a school tenant.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "employeeCode": { "type": "string" },
+        "fullName": { "type": "string" },
+        "category": { "type": "string", "enum": ["ACCOUNTANT", "RECEPTIONIST", "LIBRARIAN", "TRANSPORT_STAFF", "OFFICE_STAFF", "SECURITY_STAFF", "OTHER"] },
+        "department": { "type": "string" },
+        "designation": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" },
+        "status": { "type": "string" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "accessibleUids", "employeeCode", "fullName", "category", "status", "createdAt", "updatedAt"]
+    },
+    "AcademicYear": {
+      "title": "AcademicYear",
+      "description": "School academic year with current active session flag.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "name": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "isCurrent": { "type": "boolean" },
+        "status": { "type": "string" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "name", "startDate", "endDate", "isCurrent", "status", "createdAt", "updatedAt"]
+    },
+    "SchoolClass": {
+      "title": "SchoolClass",
+      "description": "Customizable academic class inside a school and academic year.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "academicYearId": { "type": "string" },
+        "name": { "type": "string" },
+        "capacity": { "type": "integer" },
+        "status": { "type": "string" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "academicYearId", "name", "capacity", "status", "createdAt", "updatedAt"]
+    },
+    "ClassSection": {
+      "title": "ClassSection",
+      "description": "Class section with deterministic composite ID preventing duplicate names per class & year.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "classId": { "type": "string" },
+        "academicYearId": { "type": "string" },
+        "name": { "type": "string" },
+        "capacity": { "type": "integer" },
+        "status": { "type": "string" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "classId", "academicYearId", "name", "capacity", "status", "createdAt", "updatedAt"]
+    },
+    "SubjectItem": {
+      "title": "SubjectItem",
+      "description": "School subject definition.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "name": { "type": "string" },
+        "code": { "type": "string" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "name", "code", "status", "createdAt", "updatedAt"]
+    },
+    "StudentEnrollment": {
+      "title": "StudentEnrollment",
+      "description": "Year-scoped enrollment preventing duplicate student enrollment in same academic year.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "academicYearId": { "type": "string" },
+        "className": { "type": "string" },
+        "sectionName": { "type": "string" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "studentId", "academicYearId", "className", "sectionName", "status", "createdAt", "updatedAt"]
+    },
+    "ParentProfile": {
+      "title": "ParentProfile",
+      "description": "Parent / dual-guardian profile.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "phone": { "type": "string" },
+        "email": { "type": "string" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "fullName", "phone", "status", "createdAt", "updatedAt"]
+    },
+    "ParentStudentLink": {
+      "title": "ParentStudentLink",
+      "description": "School-authorized parent-to-child link supporting multi-child and two guardians.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "parentId": { "type": "string" },
+        "parentUid": { "type": "string" },
+        "studentId": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "VERIFIED", "REVOKED"] }
+      },
+      "required": ["schoolId", "schoolOwnerId", "parentId", "studentId", "relationship", "status", "createdAt", "updatedAt"]
+    },
+    "StudentMedicalNote": {
+      "title": "StudentMedicalNote",
+      "description": "Strictly access-restricted student medical information.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "studentId": { "type": "string" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "studentId", "createdAt", "updatedAt"]
+    },
+    "PersonDocument": {
+      "title": "PersonDocument",
+      "description": "Access-controlled student or employee document metadata.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "ownerEntityId": { "type": "string" },
+        "fileName": { "type": "string" },
+        "restrictedAccess": { "type": "boolean" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "ownerEntityId", "category", "fileName", "restrictedAccess", "createdAt", "updatedAt"]
+    },
+    "StudentTransferRecord": {
+      "title": "StudentTransferRecord",
+      "description": "Immutable student section/class/campus transfer audit record.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "previousClass": { "type": "string" },
+        "newClass": { "type": "string" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "studentId", "previousClass", "newClass", "transferDate", "authorizedByUid", "createdAt"]
+    },
+    "StudentPromotionRecord": {
+      "title": "StudentPromotionRecord",
+      "description": "Immutable student promotion record preserving historical year enrollments.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "fromAcademicYearId": { "type": "string" },
+        "toAcademicYearId": { "type": "string" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "studentId", "fromAcademicYearId", "toAcademicYearId", "promotedByUid", "createdAt"]
+    },
+    "IdCardRecord": {
+      "title": "IdCardRecord",
+      "description": "Issued Student/Teacher/Staff ID Card metadata.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "personType": { "type": "string" },
+        "personId": { "type": "string" },
+        "cardSerial": { "type": "string" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "personType", "personId", "cardSerial", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -323,9 +505,77 @@
       "schema": { "$ref": "#/entities/Student" },
       "description": "Student records isolated to a school tenant."
     },
+    "/schools/{schoolId}/student_medical_notes/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentMedicalNote" },
+      "description": "Restricted medical notes accessible only to authorized school leadership."
+    },
+    "/schools/{schoolId}/student_enrollments/{enrollmentId}": {
+      "schema": { "$ref": "#/entities/StudentEnrollment" },
+      "description": "Academic-year scoped student enrollments."
+    },
+    "/schools/{schoolId}/parents/{parentId}": {
+      "schema": { "$ref": "#/entities/ParentProfile" },
+      "description": "Parent and guardian profiles."
+    },
+    "/schools/{schoolId}/parent_students/{linkId}": {
+      "schema": { "$ref": "#/entities/ParentStudentLink" },
+      "description": "Verified parent-student relationship links."
+    },
     "/schools/{schoolId}/teachers/{teacherId}": {
       "schema": { "$ref": "#/entities/Teacher" },
       "description": "Teacher records isolated to a school tenant."
+    },
+    "/schools/{schoolId}/staff_hr_compensation/{personId}": {
+      "schema": { "$ref": "#/entities/Teacher" },
+      "description": "Restricted teacher & staff salary/HR records."
+    },
+    "/schools/{schoolId}/teacher_subject_assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/TeacherClassAssignment" },
+      "description": "Teacher-to-subject assignments."
+    },
+    "/schools/{schoolId}/teacher_class_assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/TeacherClassAssignment" },
+      "description": "Teacher-to-class/section assignments."
+    },
+    "/schools/{schoolId}/staff/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "Non-teaching staff records."
+    },
+    "/schools/{schoolId}/classes/{classId}": {
+      "schema": { "$ref": "#/entities/SchoolClass" },
+      "description": "Customizable academic classes."
+    },
+    "/schools/{schoolId}/sections/{sectionId}": {
+      "schema": { "$ref": "#/entities/ClassSection" },
+      "description": "Sections inside classes with duplicate-name protection."
+    },
+    "/schools/{schoolId}/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/SubjectItem" },
+      "description": "School subject catalog."
+    },
+    "/schools/{schoolId}/academic_years/{yearId}": {
+      "schema": { "$ref": "#/entities/AcademicYear" },
+      "description": "Academic years and session lifecycle."
+    },
+    "/schools/{schoolId}/student_documents/{docId}": {
+      "schema": { "$ref": "#/entities/PersonDocument" },
+      "description": "Student verification and academic document records."
+    },
+    "/schools/{schoolId}/employee_documents/{docId}": {
+      "schema": { "$ref": "#/entities/PersonDocument" },
+      "description": "Teacher & staff verification documents."
+    },
+    "/schools/{schoolId}/student_transfers/{transferId}": {
+      "schema": { "$ref": "#/entities/StudentTransferRecord" },
+      "description": "Immutable student transfer history."
+    },
+    "/schools/{schoolId}/student_promotions/{promotionId}": {
+      "schema": { "$ref": "#/entities/StudentPromotionRecord" },
+      "description": "Immutable student promotion history."
+    },
+    "/schools/{schoolId}/student_id_cards/{cardId}": {
+      "schema": { "$ref": "#/entities/IdCardRecord" },
+      "description": "Generated Student/Teacher/Staff ID card records."
     },
     "/schools/{schoolId}/attendance/{recordId}": {
       "schema": { "$ref": "#/entities/AttendanceRecord" },

@@ -1,18 +1,30 @@
 package com.example
 
+import com.example.data.model.AcademicYear
+import com.example.data.model.AcademicsSubTab
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.BillingCycle
+import com.example.data.model.ClassSection
 import com.example.data.model.FeeRecord
 import com.example.data.model.FeeStatus
 import com.example.data.model.MembershipStatus
+import com.example.data.model.ParentLinkStatus
+import com.example.data.model.ParentStudentLink
 import com.example.data.model.PendingAuthAction
 import com.example.data.model.Phase2Analytics
+import com.example.data.model.Phase3Analytics
+import com.example.data.model.Phase3Permissions
+import com.example.data.model.Phase3Validator
 import com.example.data.model.SavedSchoolTenant
 import com.example.data.model.School
 import com.example.data.model.SchoolMembership
 import com.example.data.model.SchoolNavSection
+import com.example.data.model.StaffCategory
+import com.example.data.model.StaffMember
 import com.example.data.model.Student
+import com.example.data.model.StudentEnrollment
+import com.example.data.model.StudentProfileTab
 import com.example.data.model.SubscriptionPlanConfig
 import com.example.data.model.SubscriptionStatus
 import com.example.data.model.Teacher
@@ -281,5 +293,96 @@ class ExampleUnitTest {
 
         val action = PendingAuthAction.SignInToSchool("BVM101", UserRole.TEACHER, "EMP-104")
         assertEquals("BVM101", action.joinCode)
+    }
+
+    @Test
+    fun phase3Validators_enforceUniquenessNoOverlapAndDuplicatePromotionProtection() {
+        assertEquals(7, StaffCategory.entries.size)
+        assertEquals(5, AcademicsSubTab.entries.size)
+        assertEquals(9, StudentProfileTab.entries.size)
+
+        val students = listOf(
+            Student(id = "s1", admissionNo = "ADM-101", fullName = "Aarav", className = "Class 8", section = "A"),
+            Student(id = "s2", admissionNo = "ADM-102", fullName = "Diya", className = "Class 8", section = "B")
+        )
+        assertFalse(Phase3Validator.isAdmissionNoUnique("adm-101", students))
+        assertTrue(Phase3Validator.isAdmissionNoUnique("ADM-101", students, excludeStudentId = "s1"))
+        assertTrue(Phase3Validator.isAdmissionNoUnique("ADM-103", students))
+
+        val teachers = listOf(Teacher(id = "t1", employeeCode = "TCH-01"))
+        val staff = listOf(StaffMember(id = "st1", employeeCode = "STF-01"))
+        assertFalse(Phase3Validator.isEmployeeCodeUnique("tch-01", teachers, staff))
+        assertFalse(Phase3Validator.isEmployeeCodeUnique("STF-01", teachers, staff))
+        assertTrue(Phase3Validator.isEmployeeCodeUnique("STF-01", teachers, staff, excludeId = "st1"))
+        assertTrue(Phase3Validator.isEmployeeCodeUnique("EMP-09", teachers, staff))
+
+        val sections = listOf(
+            ClassSection(id = "c8_a", classId = "cls8", academicYearId = "ay26", name = "A"),
+            ClassSection(id = "c8_arch", classId = "cls8", academicYearId = "ay26", name = "C", archived = true)
+        )
+        assertFalse(Phase3Validator.isSectionNameUnique("cls8", "ay26", " a ", sections))
+        assertTrue(Phase3Validator.isSectionNameUnique("cls8", "ay26", "B", sections))
+        assertTrue(Phase3Validator.isSectionNameUnique("cls8", "ay26", "C", sections))
+        assertTrue(Phase3Validator.isSectionNameUnique("cls9", "ay26", "A", sections))
+
+        val years = listOf(
+            AcademicYear(id = "ay26", name = "2026-27", startDate = "2026-04-01", endDate = "2027-03-31"),
+            AcademicYear(id = "ay24", name = "2024-25", startDate = "2024-04-01", endDate = "2025-03-31", archived = true)
+        )
+        assertTrue(Phase3Validator.hasOverlappingAcademicYear("2026-06-01", "2027-02-01", years))
+        assertFalse(Phase3Validator.hasOverlappingAcademicYear("2027-04-01", "2028-03-31", years))
+        assertFalse(Phase3Validator.hasOverlappingAcademicYear("2024-05-01", "2025-02-01", years))
+
+        val enrollments = listOf(
+            StudentEnrollment(id = "s1_ay27", studentId = "s1", academicYearId = "ay27", status = "ENROLLED")
+        )
+        val preview = Phase3Validator.buildPromotionPreview(students, enrollments, "ay27", "Class 9", "A")
+        assertEquals(2, preview.size)
+        assertTrue(preview.first { it.student.id == "s1" }.alreadyEnrolledInTargetYear)
+        assertFalse(preview.first { it.student.id == "s2" }.alreadyEnrolledInTargetYear)
+        assertEquals("s2_ay27", Phase3Validator.deterministicEnrollmentId("s2", "ay27"))
+    }
+
+    @Test
+    fun phase3RbacAndAnalytics_enforceMedicalSalaryParentIsolationAndCsv() {
+        assertTrue(Phase3Permissions.canViewMedicalNotes(UserRole.PRINCIPAL))
+        assertTrue(Phase3Permissions.canViewMedicalNotes(UserRole.SCHOOL_ADMIN))
+        assertFalse(Phase3Permissions.canViewMedicalNotes(UserRole.TEACHER))
+        assertFalse(Phase3Permissions.canViewMedicalNotes(UserRole.PARENT))
+        assertFalse(Phase3Permissions.canViewMedicalNotes(UserRole.ACCOUNTANT))
+
+        assertTrue(Phase3Permissions.canViewSensitiveSalaryData(UserRole.SCHOOL_OWNER))
+        assertTrue(Phase3Permissions.canViewSensitiveSalaryData(UserRole.ACCOUNTANT))
+        assertFalse(Phase3Permissions.canViewSensitiveSalaryData(UserRole.TEACHER))
+        assertFalse(Phase3Permissions.canViewSensitiveSalaryData(UserRole.PARENT))
+        assertFalse(Phase3Permissions.canViewSensitiveSalaryData(UserRole.STUDENT))
+
+        assertTrue(Phase3Permissions.canManageParentLinks(UserRole.SCHOOL_ADMIN))
+        assertFalse(Phase3Permissions.canManageParentLinks(UserRole.PARENT))
+        assertFalse(Phase3Permissions.canManageStaff(UserRole.TEACHER))
+        assertTrue(Phase3Permissions.canViewStaffDirectory(UserRole.ACCOUNTANT))
+
+        val students = listOf(
+            Student(id = "s1", admissionNo = "A1", fullName = "Aarav", className = "Class 8", section = "A", academicYear = "2026-27", admissionDate = "2026-11-10", parentUids = listOf("p1")),
+            Student(id = "s2", admissionNo = "A2", fullName = "Ananya", className = "Class 8", section = "A", academicYear = "2026-27", admissionDate = "2026-10-01", archived = true, status = "ARCHIVED"),
+            Student(id = "s3", admissionNo = "A3", fullName = "Kabir", className = "Class 9", section = "B", academicYear = "2026-27", admissionDate = "2026-11-20")
+        )
+        val links = listOf(
+            ParentStudentLink(id = "l1", studentId = "s3", parentUid = "p1", status = ParentLinkStatus.VERIFIED.name),
+            ParentStudentLink(id = "l2", studentId = "s2", parentUid = "p1", status = ParentLinkStatus.REVOKED.name)
+        )
+        val visibleForP1 = Phase3Analytics.filterVerifiedChildrenForParent("p1", students, links)
+        assertEquals(setOf("s1", "s3"), visibleForP1.map { it.id }.toSet())
+        assertEquals(1, Phase3Validator.countVerifiedParentsForStudent("s3", links))
+
+        val metrics = Phase3Analytics.computeStudentDashboard(students, recentCutoffPrefix = "2026-11")
+        assertEquals(2, metrics.totalStudents)
+        assertEquals(2, metrics.activeStudents)
+        assertEquals(2, metrics.newAdmissions)
+        assertEquals(1, metrics.inactiveOrArchivedStudents)
+
+        val csv = Phase3Analytics.buildStudentsCsv(students.take(1))
+        assertTrue(csv.contains("AdmissionNo,FullName,Class"))
+        assertTrue(csv.contains("\"A1\",\"Aarav\",\"Class 8\""))
     }
 }

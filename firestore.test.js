@@ -462,3 +462,188 @@ test("Multi-tenant school credential registration enforces pending status and bl
     })
   );
 });
+
+test("Phase 3: Medical notes, HR salary privacy, restricted docs, and cross-school isolation", async () => {
+  const TEACHER_UID = "teacher_alpha_1";
+  const ACCOUNTANT_UID = "accountant_alpha_1";
+  const PARENT_UID = "parent_alpha_1";
+  await seedSchool("school_alpha", OWNER_UID, [OWNER_UID, TEACHER_UID, ACCOUNTANT_UID, PARENT_UID]);
+  await seedSchool("school_beta", OTHER_UID, [OTHER_UID]);
+
+  const created = pastDate(10000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const alphaRef = db.collection("schools").doc("school_alpha");
+    await alphaRef.collection("members").doc(TEACHER_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: TEACHER_UID,
+      displayName: "Kavita Teacher", email: "kavita@alpha.edu.in", role: "TEACHER", status: "ACTIVE",
+      createdAt: created, updatedAt: created,
+    });
+    await alphaRef.collection("members").doc(ACCOUNTANT_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: ACCOUNTANT_UID,
+      displayName: "Ramesh Accountant", email: "ramesh@alpha.edu.in", role: "ACCOUNTANT", status: "ACTIVE",
+      createdAt: created, updatedAt: created,
+    });
+    await alphaRef.collection("members").doc(PARENT_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: PARENT_UID,
+      displayName: "Sunil Parent", email: "sunil@alpha.edu.in", role: "PARENT", status: "ACTIVE",
+      createdAt: created, updatedAt: created,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: "owner@alpha.edu.in", email_verified: true }).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID, { email: "kavita@alpha.edu.in", email_verified: true }).firestore();
+  const accountantDb = testEnv.authenticatedContext(ACCOUNTANT_UID, { email: "ramesh@alpha.edu.in", email_verified: true }).firestore();
+  const parentDb = testEnv.authenticatedContext(PARENT_UID, { email: "sunil@alpha.edu.in", email_verified: true }).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID, { email: "other@beta.edu.in", email_verified: true }).firestore();
+
+  const alphaOwnerRef = ownerDb.collection("schools").doc("school_alpha");
+
+  // 1. Owner creates student, restricted medical note, teacher, staff, HR compensation & restricted document
+  await assertSucceeds(alphaOwnerRef.collection("students").doc("stu_1").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID, accessibleUids: [OWNER_UID, TEACHER_UID],
+    admissionNo: "ADM-301", fullName: "Aarav Deshmukh", className: "Class 8", section: "A",
+    rollNumber: 1, parentName: "Sunil Deshmukh", parentPhone: "+919823011223",
+    status: "ACTIVE", archived: false, createdAt: created, updatedAt: created,
+  }));
+
+  await assertSucceeds(alphaOwnerRef.collection("student_medical_notes").doc("stu_1").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID, studentId: "stu_1",
+    studentName: "Aarav Deshmukh", allergies: "Peanut allergy", conditions: "Mild asthma",
+    emergencyInstructions: "Keep inhaler nearby", createdAt: created, updatedAt: created,
+  }));
+
+  await assertSucceeds(alphaOwnerRef.collection("staff_hr_compensation").doc("tch_1").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID, personId: "tch_1",
+    monthlySalaryInr: 48000, panMasked: "ABCDE****F", createdAt: created, updatedAt: created,
+  }));
+
+  await assertSucceeds(alphaOwnerRef.collection("staff").doc("stf_1").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID, accessibleUids: [OWNER_UID, ACCOUNTANT_UID],
+    employeeCode: "STF-01", fullName: "Suresh Librarian", category: "LIBRARIAN",
+    department: "Library", designation: "Head Librarian", phone: "+919811009988",
+    status: "ACTIVE", archived: false, createdAt: created, updatedAt: created,
+  }));
+
+  await assertSucceeds(alphaOwnerRef.collection("student_documents").doc("doc_restricted").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID, accessibleUids: [OWNER_UID, PARENT_UID],
+    personType: "STUDENT", ownerEntityId: "stu_1", category: "Medical", fileName: "medical_report.pdf",
+    restrictedAccess: true, createdAt: created, updatedAt: created,
+  }));
+
+  // 2. Medical notes strictly blocked from Teacher, Accountant, Parent, and Cross-School Owner
+  await assertFails(teacherDb.collection("schools").doc("school_alpha").collection("student_medical_notes").doc("stu_1").get());
+  await assertFails(accountantDb.collection("schools").doc("school_alpha").collection("student_medical_notes").doc("stu_1").get());
+  await assertFails(parentDb.collection("schools").doc("school_alpha").collection("student_medical_notes").doc("stu_1").get());
+  await assertFails(otherDb.collection("schools").doc("school_alpha").collection("student_medical_notes").doc("stu_1").get());
+
+  // 3. Teacher & Parent CANNOT read/write HR compensation or staff directory; Accountant CAN read HR/Staff
+  await assertSucceeds(accountantDb.collection("schools").doc("school_alpha").collection("staff_hr_compensation").doc("tch_1").get());
+  await assertSucceeds(accountantDb.collection("schools").doc("school_alpha").collection("staff").doc("stf_1").get());
+  await assertFails(teacherDb.collection("schools").doc("school_alpha").collection("staff_hr_compensation").doc("tch_1").get());
+  await assertFails(teacherDb.collection("schools").doc("school_alpha").collection("staff").doc("stf_1").get());
+  await assertFails(parentDb.collection("schools").doc("school_alpha").collection("staff_hr_compensation").doc("tch_1").get());
+
+  // 4. Restricted documents blocked from Teacher and Parent
+  await assertFails(teacherDb.collection("schools").doc("school_alpha").collection("student_documents").doc("doc_restricted").get());
+  await assertFails(parentDb.collection("schools").doc("school_alpha").collection("student_documents").doc("doc_restricted").get());
+  await assertSucceeds(ownerDb.collection("schools").doc("school_alpha").collection("student_documents").doc("doc_restricted").get());
+
+  // 5. Cross-school access blocked on Phase 3 collections
+  await assertFails(otherDb.collection("schools").doc("school_alpha").collection("staff").doc("stf_1").get());
+});
+
+test("Phase 3: Parent linking isolation, anti-self-linking guard, academics & immutable transfers/promotions", async () => {
+  const PARENT_UID = "parent_verified_1";
+  const OTHER_PARENT_UID = "parent_unlinked_2";
+  await seedSchool("school_alpha", OWNER_UID, [OWNER_UID, PARENT_UID, OTHER_PARENT_UID]);
+
+  const created = pastDate(10000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const alphaRef = ctx.firestore().collection("schools").doc("school_alpha");
+    await alphaRef.collection("members").doc(PARENT_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: PARENT_UID,
+      displayName: "Sunil Parent", email: "sunil@alpha.edu.in", role: "PARENT", status: "ACTIVE",
+      createdAt: created, updatedAt: created,
+    });
+    await alphaRef.collection("members").doc(OTHER_PARENT_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: OTHER_PARENT_UID,
+      displayName: "Other Parent", email: "otherparent@alpha.edu.in", role: "PARENT", status: "ACTIVE",
+      createdAt: created, updatedAt: created,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: "owner@alpha.edu.in", email_verified: true }).firestore();
+  const parentDb = testEnv.authenticatedContext(PARENT_UID, { email: "sunil@alpha.edu.in", email_verified: true }).firestore();
+  const otherParentDb = testEnv.authenticatedContext(OTHER_PARENT_UID, { email: "otherparent@alpha.edu.in", email_verified: true }).firestore();
+
+  const alphaOwner = ownerDb.collection("schools").doc("school_alpha");
+
+  // Create linked and unlinked student (note: even if OTHER_PARENT_UID were in accessibleUids, PARENT role check blocks!)
+  await assertSucceeds(alphaOwner.collection("students").doc("stu_linked").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID, accessibleUids: [OWNER_UID, PARENT_UID],
+    admissionNo: "ADM-401", fullName: "Linked Child", className: "Class 5", section: "A",
+    rollNumber: 4, parentName: "Sunil Parent", parentPhone: "+919823011223",
+    parentUid: PARENT_UID, parentUids: [PARENT_UID],
+    status: "ACTIVE", archived: false, createdAt: created, updatedAt: created,
+  }));
+  await assertSucceeds(alphaOwner.collection("students").doc("stu_unlinked").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID, accessibleUids: [OWNER_UID, OTHER_PARENT_UID],
+    admissionNo: "ADM-402", fullName: "Unlinked Child", className: "Class 5", section: "B",
+    rollNumber: 9, parentName: "Someone Else", parentPhone: "+919823000000",
+    status: "ACTIVE", archived: false, createdAt: created, updatedAt: created,
+  }));
+
+  // Owner creates verified link; Parent CANNOT self-link or alter verification status
+  await assertSucceeds(alphaOwner.collection("parent_students").doc("par1_stu_linked").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID,
+    parentId: "par1", parentUid: PARENT_UID, parentName: "Sunil Parent",
+    studentId: "stu_linked", studentName: "Linked Child", relationship: "Father",
+    status: "VERIFIED", createdAt: created, updatedAt: created,
+  }));
+  await assertFails(
+    otherParentDb.collection("schools").doc("school_alpha").collection("parent_students").doc("hack_link").set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID,
+      parentId: "par_hack", parentUid: OTHER_PARENT_UID,
+      studentId: "stu_linked", relationship: "Father", status: "VERIFIED",
+      createdAt: created, updatedAt: created,
+    })
+  );
+
+  // Verified parent CAN read linked child & verified link, CANNOT read unlinked child
+  await assertSucceeds(parentDb.collection("schools").doc("school_alpha").collection("students").doc("stu_linked").get());
+  await assertSucceeds(parentDb.collection("schools").doc("school_alpha").collection("parent_students").doc("par1_stu_linked").get());
+  await assertFails(parentDb.collection("schools").doc("school_alpha").collection("students").doc("stu_unlinked").get());
+  await assertFails(otherParentDb.collection("schools").doc("school_alpha").collection("students").doc("stu_linked").get());
+
+  // Academic Year, Class, Section, Transfer & Promotion immutability
+  await assertSucceeds(alphaOwner.collection("academic_years").doc("ay_2026_27").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID, name: "2026-27",
+    startDate: "2026-04-01", endDate: "2027-03-31", isCurrent: true, status: "ACTIVE",
+    createdAt: created, updatedAt: created,
+  }));
+  await assertSucceeds(alphaOwner.collection("classes").doc("cls_5").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID, academicYearId: "ay_2026_27",
+    name: "Grade 5", capacity: 40, status: "ACTIVE", createdAt: created, updatedAt: created,
+  }));
+  await assertSucceeds(alphaOwner.collection("sections").doc("cls_5_a").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID, classId: "cls_5", academicYearId: "ay_2026_27",
+    name: "A", capacity: 40, status: "ACTIVE", createdAt: created, updatedAt: created,
+  }));
+  await assertSucceeds(alphaOwner.collection("student_transfers").doc("tr_1").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID, accessibleUids: [OWNER_UID, PARENT_UID],
+    studentId: "stu_linked", previousClass: "Grade 5", previousSection: "A",
+    newClass: "Grade 5", newSection: "B", transferDate: "2026-11-22", authorizedByUid: OWNER_UID,
+    createdAt: created,
+  }));
+  await assertSucceeds(alphaOwner.collection("student_promotions").doc("pr_1").set({
+    schoolId: "school_alpha", schoolOwnerId: OWNER_UID, accessibleUids: [OWNER_UID, PARENT_UID],
+    studentId: "stu_linked", fromAcademicYearId: "ay_2025_26", toAcademicYearId: "ay_2026_27",
+    fromClass: "Grade 4", toClass: "Grade 5", promotedByUid: OWNER_UID, createdAt: created,
+  }));
+
+  // Transfer & Promotion audit history cannot be updated or deleted
+  await assertFails(alphaOwner.collection("student_transfers").doc("tr_1").update({ reason: "tampered" }));
+  await assertFails(alphaOwner.collection("student_promotions").doc("pr_1").delete());
+});
+
