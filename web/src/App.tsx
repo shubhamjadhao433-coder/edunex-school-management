@@ -1,0 +1,769 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
+import type { Firestore } from "firebase/firestore";
+import type { AppLang } from "./i18n/strings";
+import { getFirebaseClients, hasFirebaseWebConfig } from "./lib/firebase";
+import {
+  archiveAcademicYear,
+  archiveClassSection,
+  archiveOrRestoreStaff,
+  archiveOrRestoreStudent,
+  archiveOrRestoreTeacher,
+  archiveSchoolClass,
+  assignTeacherToClassAndSubjects,
+  createFeeInvoice,
+  createOrLinkParentToStudent,
+  createSupportTicket,
+  ensureUserProfile,
+  isVerifiedSuperAdminUser,
+  joinSchoolByCode,
+  markStudentAttendance,
+  observeAllSchoolsForSuperAdmin,
+  observeAuditLogs,
+  observeDocuments,
+  observeMySchools,
+  observeParentLinks,
+  observeSchoolMembers,
+  observeSchoolSubcollection,
+  observeSubscriptionPlans,
+  observeSuperAdminCollectionGroup,
+  observeSupportTickets,
+  observeUserProfile,
+  promoteStudentsBatch,
+  publishNotification,
+  registerSchool,
+  resubmitVerificationDoc,
+  saveAcademicYear,
+  saveClassSection,
+  saveMedicalNote,
+  saveSchoolClass,
+  saveStaffMember,
+  saveStudentFull,
+  saveSubject,
+  saveSubscriptionPlan,
+  saveTeacherFull,
+  seedSampleCampusData,
+  seedStarterSubscriptionPlans,
+  submitParentPaymentReference,
+  transferStudent,
+  updateParentLinkStatus,
+  updateSchoolMemberStatusAndRole,
+  updateSchoolProfileAndSettings,
+  updateSchoolVerificationAndPlan,
+  updateSupportTicketAdmin,
+  updateUserWorkspace,
+  uploadPersonDocument,
+  verifyAndMarkFeePaid,
+} from "./services/edunexService";
+import type {
+  AcademicYear,
+  AttendanceRecord,
+  AuditLog,
+  ClassSection,
+  FeeRecord,
+  ParentStudentLink,
+  PersonDocument,
+  SavedSchoolTenant,
+  School,
+  SchoolClass,
+  SchoolMembership,
+  SchoolNotification,
+  StaffMember,
+  Student,
+  StudentEnrollment,
+  StudentMedicalNote,
+  StudentPromotionRecord,
+  StudentTransferRecord,
+  SubjectItem,
+  SubscriptionPlanConfig,
+  SupportTicket,
+  Teacher,
+  UserProfile,
+  UserRole,
+} from "./types/edunex";
+import { LayoutShell } from "./components/LayoutShell";
+import { HomePage } from "./pages/HomePage";
+import { LoginPage } from "./pages/LoginPage";
+import { SchoolOnboardingPage } from "./pages/SchoolOnboardingPage";
+import { SuperAdminPage } from "./pages/SuperAdminPage";
+import { SchoolDashboardPage } from "./pages/SchoolDashboardPage";
+import { StudentsPage } from "./pages/StudentsPage";
+import { StudentProfilePage } from "./pages/StudentProfilePage";
+import { TeachersStaffPage } from "./pages/TeachersStaffPage";
+import { AcademicsPage } from "./pages/AcademicsPage";
+
+const SAVED_TENANTS_KEY = "edunex_saved_tenants_v1";
+
+function loadSavedTenants(): SavedSchoolTenant[] {
+  try {
+    const raw = localStorage.getItem(SAVED_TENANTS_KEY);
+    return raw ? (JSON.parse(raw) as SavedSchoolTenant[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveTenantShortcut(tenant: SavedSchoolTenant) {
+  try {
+    const existing = loadSavedTenants().filter((t) => t.schoolId !== tenant.schoolId);
+    localStorage.setItem(SAVED_TENANTS_KEY, JSON.stringify([tenant, ...existing].slice(0, 8)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export interface AppSeedData {
+  initialRoute?: string;
+  userEmail?: string | null;
+  userName?: string | null;
+  isSuperAdmin?: boolean;
+  activeRole?: UserRole;
+  schools?: School[];
+  activeSchool?: School | null;
+  students?: Student[];
+  teachers?: Teacher[];
+  staff?: StaffMember[];
+  classes?: SchoolClass[];
+  sections?: ClassSection[];
+  academicYears?: AcademicYear[];
+  subjects?: SubjectItem[];
+  plans?: SubscriptionPlanConfig[];
+}
+
+export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }) => {
+  const isTestMode = Boolean(testOverrides);
+  const clients = useMemo(() => (isTestMode ? null : getFirebaseClients()), [isTestMode]);
+  const hasConfig = isTestMode ? true : hasFirebaseWebConfig();
+
+  const [route, setRoute] = useState<string>(
+    () => testOverrides?.initialRoute ?? (typeof window !== "undefined" ? window.location.pathname || "/" : "/")
+  );
+  const [lang, setLang] = useState<AppLang>("en");
+  const [darkMode, setDarkMode] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [plans, setPlans] = useState<SubscriptionPlanConfig[]>(testOverrides?.plans || []);
+  const [mySchools, setMySchools] = useState<School[]>(testOverrides?.schools || []);
+  const [allSchools, setAllSchools] = useState<School[]>(testOverrides?.schools || []);
+  const [members, setMembers] = useState<SchoolMembership[]>([]);
+  const [students, setStudents] = useState<Student[]>(testOverrides?.students || []);
+  const [teachers, setTeachers] = useState<Teacher[]>(testOverrides?.teachers || []);
+  const [staff, setStaff] = useState<StaffMember[]>(testOverrides?.staff || []);
+  const [classes, setClasses] = useState<SchoolClass[]>(testOverrides?.classes || []);
+  const [sections, setSections] = useState<ClassSection[]>(testOverrides?.sections || []);
+  const [academicYears, setAcademicYears] = useState<AcademicYear[]>(testOverrides?.academicYears || []);
+  const [subjects, setSubjects] = useState<SubjectItem[]>(testOverrides?.subjects || []);
+  const [enrollments, setEnrollments] = useState<StudentEnrollment[]>([]);
+  const [parentLinks, setParentLinks] = useState<ParentStudentLink[]>([]);
+  const [medicalNotes, setMedicalNotes] = useState<StudentMedicalNote[]>([]);
+  const [studentDocs, setStudentDocs] = useState<PersonDocument[]>([]);
+  const [transfers, setTransfers] = useState<StudentTransferRecord[]>([]);
+  const [promotions, setPromotions] = useState<StudentPromotionRecord[]>([]);
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
+  const [fees, setFees] = useState<FeeRecord[]>([]);
+  const [notifications, setNotifications] = useState<SchoolNotification[]>([]);
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [saStudents, setSaStudents] = useState<Student[]>([]);
+  const [saTeachers, setSaTeachers] = useState<Teacher[]>([]);
+  const [saFees, setSaFees] = useState<FeeRecord[]>([]);
+  const [savedTenants, setSavedTenants] = useState<SavedSchoolTenant[]>(() => loadSavedTenants());
+
+  const navigate = (to: string) => {
+    setRoute(to);
+    if (!isTestMode && typeof window !== "undefined" && window.location.pathname !== to) {
+      window.history.pushState({}, "", to);
+    }
+  };
+
+  useEffect(() => {
+    if (isTestMode || typeof window === "undefined") return;
+    const onPop = () => setRoute(window.location.pathname || "/");
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [isTestMode]);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.setAttribute("data-theme", darkMode ? "dark" : "light");
+    }
+  }, [darkMode]);
+
+  useEffect(() => {
+    if (!clients) return;
+    const unsubAuth = onAuthStateChanged(clients.auth, async (user) => {
+      setAuthUser(user);
+      if (!user) {
+        setProfile(null);
+        setMySchools([]);
+        return;
+      }
+      try {
+        const ensured = await ensureUserProfile(clients.db, user, lang, darkMode);
+        setProfile(ensured);
+        setLang(ensured.language || "en");
+        setDarkMode(Boolean(ensured.darkMode));
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    });
+    return () => unsubAuth();
+  }, [clients]);
+
+  const isSuperAdmin = testOverrides?.isSuperAdmin ?? isVerifiedSuperAdminUser(authUser);
+
+  // Plans & user profile + my schools
+  useEffect(() => {
+    if (!clients) return;
+    const db: Firestore = clients.db;
+    const unsubs: (() => void)[] = [];
+    unsubs.push(
+      observeSubscriptionPlans(db, isSuperAdmin, setPlans, (e) => setError(e.message))
+    );
+    if (authUser) {
+      unsubs.push(observeUserProfile(db, authUser.uid, setProfile, (e) => setError(e.message)));
+      unsubs.push(observeMySchools(db, authUser.uid, setMySchools, (e) => setError(e.message)));
+      unsubs.push(observeSupportTickets(db, authUser.uid, isSuperAdmin, setTickets, (e) => setError(e.message)));
+      const ownsSchool = mySchools.some((s) => s.ownerId === authUser.uid);
+      unsubs.push(observeAuditLogs(db, authUser.uid, isSuperAdmin, ownsSchool, setAuditLogs, () => {}));
+    }
+    if (isSuperAdmin && authUser) {
+      unsubs.push(observeAllSchoolsForSuperAdmin(db, setAllSchools, (e) => setError(e.message)));
+      unsubs.push(observeSuperAdminCollectionGroup<Student>(db, "students", setSaStudents, () => {}));
+      unsubs.push(observeSuperAdminCollectionGroup<Teacher>(db, "teachers", setSaTeachers, () => {}));
+      unsubs.push(observeSuperAdminCollectionGroup<FeeRecord>(db, "fees", setSaFees, () => {}));
+    }
+    return () => unsubs.forEach((u) => u());
+  }, [clients, authUser, isSuperAdmin]);
+
+  const activeSchool = useMemo(() => {
+    if (testOverrides?.activeSchool !== undefined) return testOverrides.activeSchool;
+    const list = mySchools.length > 0 ? mySchools : isSuperAdmin ? allSchools : [];
+    return list.find((s) => s.id === profile?.activeSchoolId) || list[0] || null;
+  }, [testOverrides, mySchools, allSchools, profile?.activeSchoolId, isSuperAdmin]);
+
+  const activeRole: UserRole = useMemo(() => {
+    if (testOverrides?.activeRole) return testOverrides.activeRole;
+    if (isSuperAdmin) return "SUPER_ADMIN";
+    if (activeSchool && authUser && activeSchool.ownerId === authUser.uid) return "SCHOOL_OWNER";
+    return profile?.activeRole || "TEACHER";
+  }, [testOverrides, isSuperAdmin, activeSchool, authUser, profile?.activeRole]);
+
+  // Active school subcollections
+  useEffect(() => {
+    if (!clients || !authUser || !activeSchool) return;
+    const db = clients.db;
+    const sid = activeSchool.id;
+    const uid = authUser.uid;
+    const isLeadership = ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL"].includes(activeRole);
+    const isParent = activeRole === "PARENT";
+    const isTeacher = activeRole === "TEACHER";
+    const onErr = (e: Error) => setError(e.message);
+
+    const unsubs = [
+      observeSchoolMembers(db, sid, activeSchool.ownerId, uid, isSuperAdmin, setMembers, () => {}),
+      observeSchoolSubcollection<Student>(
+        db,
+        sid,
+        "students",
+        uid,
+        isSuperAdmin ? {} : isParent ? { parentOnlyUid: uid } : { filterByAccessible: true },
+        setStudents,
+        onErr
+      ),
+      observeSchoolSubcollection<Teacher>(
+        db,
+        sid,
+        "teachers",
+        uid,
+        isSuperAdmin ? {} : isTeacher ? { selfTeacherUid: uid } : { filterByAccessible: true },
+        setTeachers,
+        () => {}
+      ),
+      observeSchoolSubcollection<StaffMember>(
+        db,
+        sid,
+        "staff",
+        uid,
+        isSuperAdmin ? {} : { filterByAccessible: true },
+        setStaff,
+        () => {}
+      ),
+      observeSchoolSubcollection<SchoolClass>(db, sid, "classes", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setClasses, () => {}),
+      observeSchoolSubcollection<ClassSection>(db, sid, "sections", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setSections, () => {}),
+      observeSchoolSubcollection<AcademicYear>(db, sid, "academic_years", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setAcademicYears, () => {}),
+      observeSchoolSubcollection<SubjectItem>(db, sid, "subjects", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setSubjects, () => {}),
+      observeSchoolSubcollection<StudentEnrollment>(db, sid, "student_enrollments", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setEnrollments, () => {}),
+      observeSchoolSubcollection<StudentTransferRecord>(db, sid, "student_transfers", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setTransfers, () => {}),
+      observeSchoolSubcollection<StudentPromotionRecord>(db, sid, "student_promotions", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setPromotions, () => {}),
+      observeSchoolSubcollection<AttendanceRecord>(db, sid, "attendance", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setAttendance, () => {}),
+      observeSchoolSubcollection<FeeRecord>(db, sid, "fees", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setFees, () => {}),
+      observeSchoolSubcollection<SchoolNotification>(db, sid, "notifications", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setNotifications, () => {}),
+      observeParentLinks(db, sid, uid, isLeadership || isSuperAdmin, setParentLinks, () => {}),
+      observeDocuments(db, sid, "student_documents", uid, isLeadership || isSuperAdmin, setStudentDocs, () => {}),
+    ];
+    if (isLeadership || isSuperAdmin) {
+      unsubs.push(
+        observeSchoolSubcollection<StudentMedicalNote>(db, sid, "student_medical_notes", uid, {}, setMedicalNotes, () => {})
+      );
+    }
+    return () => unsubs.forEach((u) => u());
+  }, [clients, authUser, activeSchool, activeRole, isSuperAdmin]);
+
+  const userEmail = testOverrides?.userEmail ?? authUser?.email ?? null;
+  const userName = testOverrides?.userName ?? profile?.displayName ?? authUser?.displayName ?? null;
+  const isSignedIn = Boolean(userEmail);
+
+  const handleGoogleSignIn = async () => {
+    if (!clients) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await signInWithPopup(clients.auth, clients.googleProvider);
+      navigate("/dashboard");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (!clients) return;
+    await signOut(clients.auth);
+    navigate("/");
+  };
+
+  const toggleLang = async () => {
+    const next: AppLang = lang === "en" ? "hi" : "en";
+    setLang(next);
+    if (clients && authUser) {
+      await updateUserWorkspace(clients.db, authUser, { language: next }).catch(() => {});
+    }
+  };
+
+  const toggleDark = async () => {
+    const next = !darkMode;
+    setDarkMode(next);
+    if (clients && authUser) {
+      await updateUserWorkspace(clients.db, authUser, { darkMode: next }).catch(() => {});
+    }
+  };
+
+  if (route === "/" || route === "") {
+    return (
+      <HomePage
+        lang={lang}
+        onToggleLang={toggleLang}
+        darkMode={darkMode}
+        onToggleDark={toggleDark}
+        navigate={navigate}
+        plans={plans}
+        isSignedIn={isSignedIn}
+        hasFirebaseConfig={hasConfig}
+      />
+    );
+  }
+
+  if (route === "/login") {
+    return (
+      <LoginPage
+        lang={lang}
+        navigate={navigate}
+        hasFirebaseConfig={hasConfig}
+        isSignedIn={isSignedIn}
+        userEmail={userEmail}
+        userName={userName}
+        schools={mySchools}
+        savedTenants={savedTenants}
+        busy={busy}
+        error={error}
+        onGoogleSignIn={handleGoogleSignIn}
+        onJoinSchool={async ({ joinCode, role, fullName, credentialId, contactPhone }) => {
+          if (!clients || !authUser) return;
+          setBusy(true);
+          setError(null);
+          try {
+            const sid = await joinSchoolByCode(clients.db, authUser, joinCode, role, fullName, credentialId, contactPhone);
+            saveTenantShortcut({
+              schoolId: sid,
+              schoolName: joinCode,
+              joinCode,
+              roleName: role,
+              credentialId: credentialId || "",
+            });
+            setSavedTenants(loadSavedTenants());
+            navigate("/dashboard");
+          } catch (e) {
+            setError((e as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
+        onSelectSchool={async (s) => {
+          if (clients && authUser) {
+            await updateUserWorkspace(clients.db, authUser, {
+              activeSchoolId: s.id,
+              activeSchoolName: s.schoolName,
+              activeSchoolOwnerId: s.ownerId,
+            });
+          }
+        }}
+      />
+    );
+  }
+
+  if (route === "/register") {
+    return (
+      <SchoolOnboardingPage
+        lang={lang}
+        navigate={navigate}
+        isSignedIn={isSignedIn}
+        plans={plans}
+        mySchools={mySchools}
+        busy={busy}
+        onRegisterSchool={async (input) => {
+          if (!clients || !authUser) return;
+          setBusy(true);
+          try {
+            await registerSchool(clients.db, authUser, input);
+          } finally {
+            setBusy(false);
+          }
+        }}
+        onResubmitDoc={async (s, docName) => {
+          if (!clients || !authUser) return;
+          await resubmitVerificationDoc(clients.db, authUser, s, docName);
+        }}
+      />
+    );
+  }
+
+  // Dashboard shell routes
+  const studentProfileMatch = route.match(/^\/dashboard\/students\/([^/]+)$/);
+
+  const renderDashboardContent = () => {
+    if (route === "/dashboard/super-admin") {
+      return (
+        <SuperAdminPage
+          lang={lang}
+          isSuperAdmin={isSuperAdmin}
+          schools={isTestMode ? allSchools : isSuperAdmin ? allSchools : []}
+          students={isTestMode ? students : saStudents}
+          teachers={isTestMode ? teachers : saTeachers}
+          fees={isTestMode ? fees : saFees}
+          plans={plans}
+          tickets={tickets}
+          auditLogs={auditLogs}
+          searchQuery={searchQuery}
+          onUpdateSchoolStatus={async (s, verif, sub, opts) => {
+            if (!clients || !authUser) return;
+            await updateSchoolVerificationAndPlan(clients.db, authUser, s, verif, sub, opts);
+          }}
+          onSeedPlans={async () => {
+            if (!clients || !authUser) return;
+            await seedStarterSubscriptionPlans(clients.db, authUser);
+          }}
+          onSavePlan={async (plan) => {
+            if (!clients || !authUser) return;
+            await saveSubscriptionPlan(clients.db, authUser, plan);
+          }}
+          onUpdateTicket={async (id, status, assignedTo, notes) => {
+            if (!clients || !authUser) return;
+            await updateSupportTicketAdmin(clients.db, authUser, id, status, assignedTo, notes);
+          }}
+        />
+      );
+    }
+
+    if (studentProfileMatch) {
+      return (
+        <StudentProfilePage
+          lang={lang}
+          navigate={navigate}
+          studentId={studentProfileMatch[1]}
+          school={activeSchool}
+          activeRole={activeRole}
+          students={students}
+          classes={classes}
+          sections={sections}
+          parentLinks={parentLinks}
+          medicalNotes={medicalNotes}
+          documents={studentDocs}
+          attendance={attendance}
+          fees={fees}
+          transfers={transfers}
+          promotions={promotions}
+          onSaveMedicalNote={async (stu, note) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveMedicalNote(clients.db, authUser, activeSchool, stu, note);
+          }}
+          onUploadDocument={async (input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await uploadPersonDocument(clients.db, authUser, activeSchool, input);
+          }}
+          onTransferStudent={async (stu, input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await transferStudent(clients.db, authUser, activeSchool, stu, input);
+          }}
+          onArchiveStudent={async (stu, archive) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await archiveOrRestoreStudent(clients.db, authUser, activeSchool, stu, archive);
+          }}
+        />
+      );
+    }
+
+    if (route === "/dashboard/students" || route === "/dashboard/parent-linking") {
+      return (
+        <StudentsPage
+          mode={route === "/dashboard/parent-linking" ? "PARENT_LINKING" : "STUDENTS"}
+          lang={lang}
+          navigate={navigate}
+          school={activeSchool}
+          activeRole={activeRole}
+          students={students}
+          classes={classes}
+          sections={sections}
+          academicYears={academicYears}
+          parentLinks={parentLinks}
+          searchQuery={searchQuery}
+          onSaveStudent={async (editing, input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveStudentFull(clients.db, authUser, activeSchool, students, editing, input);
+          }}
+          onArchiveStudent={async (stu, archive) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await archiveOrRestoreStudent(clients.db, authUser, activeSchool, stu, archive);
+          }}
+          onLinkParent={async (stu, input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await createOrLinkParentToStudent(clients.db, authUser, activeSchool, stu, parentLinks, input);
+          }}
+          onUpdateLinkStatus={async (lnk, status) => {
+            if (!clients || !authUser || !activeSchool) return;
+            const stu = students.find((s) => s.id === lnk.studentId);
+            await updateParentLinkStatus(clients.db, authUser, activeSchool, lnk, stu, status);
+          }}
+        />
+      );
+    }
+
+    if (route === "/dashboard/teachers" || route === "/dashboard/staff") {
+      return (
+        <TeachersStaffPage
+          mode={route === "/dashboard/staff" ? "STAFF" : "TEACHERS"}
+          lang={lang}
+          school={activeSchool}
+          activeRole={activeRole}
+          teachers={teachers}
+          staff={staff}
+          classes={classes}
+          subjects={subjects}
+          searchQuery={searchQuery}
+          onSaveTeacher={async (editing, input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveTeacherFull(clients.db, authUser, activeSchool, teachers, staff, editing, input);
+          }}
+          onArchiveTeacher={async (tc, archive) => {
+            if (!clients || !activeSchool) return;
+            await archiveOrRestoreTeacher(clients.db, activeSchool, tc, archive);
+          }}
+          onAssignTeacher={async (tc, cls, sec, subs, isCt) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await assignTeacherToClassAndSubjects(clients.db, authUser, activeSchool, tc, cls, sec, subs, isCt);
+          }}
+          onSaveStaff={async (editing, input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveStaffMember(clients.db, authUser, activeSchool, staff, teachers, editing, input);
+          }}
+          onArchiveStaff={async (st, archive) => {
+            if (!clients || !activeSchool) return;
+            await archiveOrRestoreStaff(clients.db, activeSchool, st, archive);
+          }}
+        />
+      );
+    }
+
+    if (route === "/dashboard/academics") {
+      return (
+        <AcademicsPage
+          lang={lang}
+          activeRole={activeRole}
+          classes={classes}
+          sections={sections}
+          academicYears={academicYears}
+          subjects={subjects}
+          teachers={teachers}
+          students={students}
+          enrollments={enrollments}
+          transfers={transfers}
+          promotions={promotions}
+          onSaveAcademicYear={async (editing, input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveAcademicYear(clients.db, authUser, activeSchool, academicYears, editing, input);
+          }}
+          onArchiveAcademicYear={async (ay) => {
+            if (!clients || !activeSchool) return;
+            await archiveAcademicYear(clients.db, activeSchool, ay);
+          }}
+          onSaveSubject={async (editing, input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveSubject(clients.db, authUser, activeSchool, editing, input);
+          }}
+          onSaveClass={async (editing, input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveSchoolClass(clients.db, authUser, activeSchool, classes, editing, input);
+          }}
+          onArchiveClass={async (c) => {
+            if (!clients || !activeSchool) return;
+            await archiveSchoolClass(clients.db, activeSchool, c);
+          }}
+          onSaveSection={async (editing, cls, input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveClassSection(clients.db, authUser, activeSchool, sections, editing, cls, input);
+          }}
+          onArchiveSection={async (sec) => {
+            if (!clients || !activeSchool) return;
+            await archiveClassSection(clients.db, activeSchool, sec);
+          }}
+          onPromoteStudents={async (picked, yr, cid, cname, sid, sname) => {
+            if (!clients || !authUser || !activeSchool) return 0;
+            return promoteStudentsBatch(clients.db, authUser, activeSchool, picked, enrollments, yr, cid, cname, sid, sname);
+          }}
+        />
+      );
+    }
+
+    const sectionMap: Record<string, Parameters<typeof SchoolDashboardPage>[0]["section"]> = {
+      "/dashboard": "DASHBOARD",
+      "/dashboard/school-admin": "DASHBOARD",
+      "/dashboard/attendance": "ATTENDANCE",
+      "/dashboard/fees": "FEES",
+      "/dashboard/notifications": "NOTIFICATIONS",
+      "/dashboard/settings": "SETTINGS",
+      "/dashboard/subscription": "SUBSCRIPTION",
+      "/dashboard/profile": "PROFILE",
+      "/dashboard/support": "SUPPORT",
+    };
+
+    const section = sectionMap[route] || "DASHBOARD";
+
+    return (
+      <SchoolDashboardPage
+        section={section}
+        lang={lang}
+        navigate={navigate}
+        school={activeSchool}
+        activeRole={activeRole}
+        students={students}
+        teachers={teachers}
+        staff={staff}
+        classes={classes}
+        attendance={attendance}
+        fees={fees}
+        notifications={notifications}
+        members={members}
+        tickets={tickets}
+        onSeedSampleData={async () => {
+          if (!clients || !authUser || !activeSchool) return;
+          await seedSampleCampusData(clients.db, authUser, activeSchool);
+        }}
+        onMarkAttendance={async (stu, dk, status) => {
+          if (!clients || !authUser || !activeSchool) return;
+          await markStudentAttendance(clients.db, authUser, activeSchool, stu, dk, status, userName || "Staff");
+        }}
+        onCreateInvoice={async (stu, input) => {
+          if (!clients || !authUser || !activeSchool) return;
+          await createFeeInvoice(clients.db, authUser, activeSchool, stu, input);
+        }}
+        onSubmitParentPaymentRef={async (fee, method, ref) => {
+          if (!clients || !activeSchool) return;
+          await submitParentPaymentReference(clients.db, activeSchool, fee, method, ref);
+        }}
+        onVerifyFeePaid={async (fee, method) => {
+          if (!clients || !authUser || !activeSchool) return;
+          await verifyAndMarkFeePaid(clients.db, authUser, activeSchool, fee, method);
+        }}
+        onPublishNotification={async (input) => {
+          if (!clients || !authUser || !activeSchool) return;
+          await publishNotification(clients.db, authUser, activeSchool, input);
+        }}
+        onUpdateMember={async (uid, role, status) => {
+          if (!clients || !authUser || !activeSchool) return;
+          await updateSchoolMemberStatusAndRole(clients.db, authUser, activeSchool, uid, role, status);
+        }}
+        onUpdateSettings={async (patch) => {
+          if (!clients || !authUser || !activeSchool) return;
+          await updateSchoolProfileAndSettings(clients.db, authUser, activeSchool, patch);
+        }}
+        onCreateTicket={async (subj, desc) => {
+          if (!clients || !authUser) return;
+          await createSupportTicket(
+            clients.db,
+            authUser,
+            activeSchool?.id || "platform",
+            activeSchool?.schoolName || "EduNexOne",
+            subj,
+            desc
+          );
+        }}
+      />
+    );
+  };
+
+  return (
+    <LayoutShell
+      route={route}
+      navigate={navigate}
+      lang={lang}
+      onToggleLang={toggleLang}
+      darkMode={darkMode}
+      onToggleDark={toggleDark}
+      userEmail={userEmail}
+      userName={userName}
+      profile={profile}
+      activeSchool={activeSchool}
+      schools={mySchools}
+      activeRole={activeRole}
+      isSuperAdmin={isSuperAdmin}
+      notifications={notifications}
+      searchQuery={searchQuery}
+      onSearchChange={setSearchQuery}
+      onSwitchSchool={async (s) => {
+        if (clients && authUser) {
+          await updateUserWorkspace(clients.db, authUser, {
+            activeSchoolId: s.id,
+            activeSchoolName: s.schoolName,
+            activeSchoolOwnerId: s.ownerId,
+          });
+        }
+      }}
+      onSignOut={handleSignOut}
+    >
+      {error && (
+        <div className="banner banner-error" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-sm" onClick={() => setError(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      {!isSignedIn && !isTestMode && (
+        <div className="banner">
+          <span>Please sign in with Google to load live Firebase campus data.</span>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => navigate("/login")}>
+            Sign In
+          </button>
+        </div>
+      )}
+      {renderDashboardContent()}
+    </LayoutShell>
+  );
+};
+
+export default App;

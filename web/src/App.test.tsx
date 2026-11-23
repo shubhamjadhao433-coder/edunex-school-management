@@ -1,0 +1,359 @@
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { render, screen, fireEvent, within } from "@testing-library/react";
+import App, { type AppSeedData } from "./App";
+import { DEFAULT_FIRESTORE_DB_ID, hasFirebaseWebConfig, readFirebaseEnv } from "./lib/firebase";
+import {
+  type AcademicYear,
+  type ClassSection,
+  type School,
+  type SchoolClass,
+  type StaffMember,
+  type Student,
+  type SubjectItem,
+  type SubscriptionPlanConfig,
+  type Teacher,
+} from "./types/edunex";
+
+const sampleSchool: School = {
+  id: "school_bvm",
+  ownerId: "owner_1",
+  ownerName: "Dr. Owner",
+  ownerEmail: "owner@bvm.edu.in",
+  schoolName: "Bharat Vidya Mandir",
+  schoolType: "K-12",
+  registrationNumber: "REG-2026-001",
+  affiliationBoard: "CBSE",
+  studentStrength: 850,
+  address: "14 Civil Lines",
+  district: "Nagpur",
+  city: "Nagpur",
+  state: "Maharashtra",
+  pinCode: "440001",
+  principalName: "Dr. Meera Kulkarni",
+  contactPhone: "+919876543210",
+  contactEmail: "principal@bvm.edu.in",
+  verificationDocName: "cbse_cert.pdf",
+  dpdpConsentAccepted: true,
+  joinCode: "BVM101",
+  subscriptionPlanId: "plan_standard",
+  subscriptionPlan: "STANDARD",
+  billingCycle: "MONTHLY",
+  monthlyPriceInr: 1999,
+  subscriptionStatus: "ACTIVE",
+  verificationStatus: "APPROVED",
+  academicYear: "2026-27",
+  workingDays: "Mon-Sat",
+  timeZone: "Asia/Kolkata",
+  notificationsEnabled: true,
+  memberUids: ["owner_1", "teacher_1"],
+};
+
+const samplePlans: SubscriptionPlanConfig[] = [
+  {
+    id: "plan_standard",
+    code: "STANDARD",
+    nameEn: "Standard Growth",
+    nameHi: "स्टैंडर्ड ग्रोथ",
+    monthlyPriceInr: 1999,
+    annualPriceInr: 19990,
+    maxStudents: 1200,
+    maxStaff: 120,
+    featuresSummaryEn: "Up to 1,200 students • Fees & Parent Portal",
+    featuresSummaryHi: "1,200 छात्र तक",
+    active: true,
+  },
+];
+
+const sampleStudents: Student[] = [
+  {
+    id: "stu_1",
+    schoolId: "school_bvm",
+    schoolOwnerId: "owner_1",
+    accessibleUids: ["owner_1"],
+    admissionNo: "ADM-2401",
+    fullName: "Aarav Deshmukh",
+    className: "Class 8",
+    section: "A",
+    rollNumber: 1,
+    parentName: "Sunil Deshmukh",
+    parentPhone: "9823011223",
+    parentUids: [],
+    academicYearId: "ay_2026_27",
+    academicYear: "2026-27",
+    classId: "cls_8",
+    sectionId: "cls_8_a",
+    dateOfBirth: "2012-05-14",
+    gender: "Male",
+    nationality: "Indian",
+    address: "Nagpur",
+    pinCode: "440001",
+    admissionDate: "2026-04-01",
+    fatherName: "Sunil Deshmukh",
+    motherName: "Kavita Deshmukh",
+    relationship: "Father",
+    guardianAddress: "Nagpur",
+    emergencyContact: "9823011223",
+    archived: false,
+    status: "ACTIVE",
+  },
+];
+
+const sampleTeachers: Teacher[] = [
+  {
+    id: "tch_1",
+    schoolId: "school_bvm",
+    schoolOwnerId: "owner_1",
+    accessibleUids: ["owner_1"],
+    employeeCode: "TCH-101",
+    fullName: "Kavita Joshi",
+    subject: "Mathematics",
+    assignedClasses: "Class 8-A",
+    assignedSubjects: "Mathematics",
+    phone: "9811223344",
+    email: "kavita@bvm.edu.in",
+    monthlySalaryInr: 42000,
+    dateOfBirth: "1990-02-10",
+    gender: "Female",
+    address: "Nagpur",
+    qualification: "M.Sc., B.Ed.",
+    specialization: "Mathematics",
+    experienceYears: 8,
+    joiningDate: "2020-06-15",
+    department: "Science & Math",
+    designation: "Senior PGT",
+    archived: false,
+    status: "ACTIVE",
+  },
+];
+
+const sampleStaff: StaffMember[] = [
+  {
+    id: "stf_1",
+    schoolId: "school_bvm",
+    schoolOwnerId: "owner_1",
+    accessibleUids: ["owner_1"],
+    employeeCode: "STF-201",
+    fullName: "Suresh Kulkarni",
+    category: "ACCOUNTANT",
+    department: "Finance",
+    designation: "Senior Accountant",
+    phone: "9822001144",
+    email: "accounts@bvm.edu.in",
+    address: "Nagpur",
+    joiningDate: "2021-07-01",
+    monthlySalaryInr: 34000,
+    status: "ACTIVE",
+    archived: false,
+  },
+];
+
+const sampleClasses: SchoolClass[] = [
+  {
+    id: "cls_8",
+    schoolId: "school_bvm",
+    academicYearId: "ay_2026_27",
+    academicYearName: "2026-27",
+    name: "Class 8",
+    code: "C8",
+    classTeacherName: "Kavita Joshi",
+    capacity: 45,
+    subjectIds: ["sub_1"],
+    subjectNames: ["Mathematics"],
+    status: "ACTIVE",
+    archived: false,
+  },
+];
+
+const sampleSections: ClassSection[] = [
+  {
+    id: "cls_8_a",
+    schoolId: "school_bvm",
+    classId: "cls_8",
+    className: "Class 8",
+    academicYearId: "ay_2026_27",
+    academicYearName: "2026-27",
+    name: "A",
+    normalizedName: "a",
+    classTeacherName: "Kavita Joshi",
+    capacity: 40,
+    status: "ACTIVE",
+    archived: false,
+  },
+];
+
+const sampleYears: AcademicYear[] = [
+  {
+    id: "ay_2026_27",
+    schoolId: "school_bvm",
+    schoolOwnerId: "owner_1",
+    name: "2026-27",
+    startDate: "2026-04-01",
+    endDate: "2027-03-31",
+    isCurrent: true,
+    status: "ACTIVE",
+    archived: false,
+  },
+];
+
+const sampleSubjects: SubjectItem[] = [
+  {
+    id: "sub_1",
+    schoolId: "school_bvm",
+    name: "Mathematics",
+    code: "MATH",
+    department: "Science & Math",
+    description: "Core Math",
+    status: "ACTIVE",
+    archived: false,
+  },
+];
+
+function buildSeed(overrides: Partial<AppSeedData> = {}): AppSeedData {
+  return {
+    initialRoute: "/dashboard",
+    userEmail: "owner@bvm.edu.in",
+    userName: "Dr. Owner",
+    isSuperAdmin: false,
+    activeRole: "SCHOOL_OWNER",
+    schools: [sampleSchool],
+    activeSchool: sampleSchool,
+    students: sampleStudents,
+    teachers: sampleTeachers,
+    staff: sampleStaff,
+    classes: sampleClasses,
+    sections: sampleSections,
+    academicYears: sampleYears,
+    subjects: sampleSubjects,
+    plans: samplePlans,
+    ...overrides,
+  };
+}
+
+describe("EduNexOne Web Application", () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("1. Homepage renders brand hero, DPDP compliance badge, 8 roles, and live plans", () => {
+    render(<App testOverrides={buildSeed({ initialRoute: "/" })} />);
+    expect(screen.getByText(/Multi-School Management SaaS for Indian Campuses/i)).toBeInTheDocument();
+    expect(screen.getByText(/DPDP Act 2023 Compliant/i)).toBeInTheDocument();
+    expect(screen.getByText(/Supported Platform Roles/i)).toBeInTheDocument();
+    expect(screen.getByText(/Standard Growth/i)).toBeInTheDocument();
+  });
+
+  it("2. Login page renders Sign-In & School Join Code validation", () => {
+    const { unmount } = render(<App testOverrides={buildSeed({ initialRoute: "/login", userEmail: null, userName: null })} />);
+    expect(screen.getByText(/EduNexOne Sign-In/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Continue with Google/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Enter School Workspace/i })).toBeDisabled();
+    unmount();
+
+    render(<App testOverrides={buildSeed({ initialRoute: "/login" })} />);
+    fireEvent.click(screen.getByRole("button", { name: /Register with School/i }));
+    fireEvent.change(screen.getByLabelText(/School Join Code/i), { target: { value: "AB" } });
+    fireEvent.click(screen.getByRole("button", { name: /Submit Campus Registration/i }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/Enter a valid 4-24 character School Join Code/i);
+  });
+
+  it("3. Firebase configuration defaults to exact Android named Firestore DB and validates env keys", () => {
+    const envCfg = readFirebaseEnv();
+    expect(envCfg.databaseId).toBe(DEFAULT_FIRESTORE_DB_ID);
+    expect(
+      hasFirebaseWebConfig({
+        apiKey: "test-api-key",
+        authDomain: "gen-lang-client-0899325634.firebaseapp.com",
+        projectId: "gen-lang-client-0899325634",
+        storageBucket: "gen-lang-client-0899325634.firebasestorage.app",
+        messagingSenderId: "837629440169",
+        appId: "1:837629440169:web:test123",
+        databaseId: DEFAULT_FIRESTORE_DB_ID,
+        emulatorHost: "",
+      })
+    ).toBe(true);
+    expect(
+      hasFirebaseWebConfig({
+        ...envCfg,
+        apiKey: "",
+        appId: "",
+      })
+    ).toBe(false);
+  });
+
+  it("4. Dashboard routes navigate cleanly across Overview, Students, 9-Tab Profile, Teachers, Staff, and Academics", () => {
+    render(<App testOverrides={buildSeed({ initialRoute: "/dashboard" })} />);
+    expect(screen.getByRole("heading", { name: "Bharat Vidya Mandir" })).toBeInTheDocument();
+
+    const sidebar = within(screen.getByLabelText("Sidebar Navigation"));
+    fireEvent.click(sidebar.getByRole("button", { name: "Students" }));
+    expect(screen.getByText("Aarav Deshmukh")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Profile" }));
+    expect(screen.getAllByRole("tab")).toHaveLength(9);
+    fireEvent.click(screen.getByRole("tab", { name: "Personal Info" }));
+    expect(screen.getByText(/Restricted Medical & Health Notes/i)).toBeInTheDocument();
+
+    fireEvent.click(sidebar.getByRole("button", { name: "Teachers" }));
+    expect(screen.getByText("Kavita Joshi")).toBeInTheDocument();
+    expect(screen.getAllByText("₹42,000").length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(sidebar.getByRole("button", { name: "Staff" }));
+    expect(screen.getByText("Suresh Kulkarni")).toBeInTheDocument();
+
+    fireEvent.click(sidebar.getByRole("button", { name: "Classes & Academics" }));
+    expect(screen.getByText(/Create School Class/i)).toBeInTheDocument();
+  });
+
+  it("5. Role-based UI access hides salary, restricted medical notes, staff HR, and Super Admin from unauthorized roles", () => {
+    const { unmount } = render(
+      <App testOverrides={buildSeed({ initialRoute: "/dashboard/teachers", activeRole: "TEACHER", isSuperAdmin: false })} />
+    );
+    expect(screen.queryByText(/Salary \/ mo/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Add Teacher/i })).not.toBeInTheDocument();
+    unmount();
+
+    const { unmount: unmountStaff } = render(
+      <App testOverrides={buildSeed({ initialRoute: "/dashboard/staff", activeRole: "TEACHER", isSuperAdmin: false })} />
+    );
+    expect(screen.getByText(/Access restricted: Staff HR Directory/i)).toBeInTheDocument();
+    unmountStaff();
+
+    const { unmount: unmountSa } = render(
+      <App testOverrides={buildSeed({ initialRoute: "/dashboard/super-admin", activeRole: "SCHOOL_OWNER", isSuperAdmin: false })} />
+    );
+    expect(screen.getByText(/Access denied: Super Admin Control Center/i)).toBeInTheDocument();
+    unmountSa();
+
+    render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard/super-admin",
+          activeRole: "SUPER_ADMIN",
+          isSuperAdmin: true,
+          userEmail: "shubhamjadhao433@gmail.com",
+        })}
+      />
+    );
+    expect(screen.getByText(/Super Admin Control Center/i)).toBeInTheDocument();
+    expect(screen.getByText(/Monthly Recurring Revenue/i)).toBeInTheDocument();
+  });
+
+  it("6. Desktop (1440px) and Mobile (390px) responsive shell renders sidebar navigation and toggles mobile drawer", () => {
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1440 });
+    const { unmount } = render(<App testOverrides={buildSeed({ initialRoute: "/dashboard" })} />);
+    const sidebarDesktop = screen.getByLabelText("Sidebar Navigation");
+    expect(sidebarDesktop).toBeInTheDocument();
+    expect(sidebarDesktop).not.toHaveClass("open");
+    unmount();
+
+    Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 390 });
+    render(<App testOverrides={buildSeed({ initialRoute: "/dashboard" })} />);
+    const openBtn = screen.getByLabelText("Open navigation menu");
+    fireEvent.click(openBtn);
+    const sidebarMobile = screen.getByLabelText("Sidebar Navigation");
+    expect(sidebarMobile).toHaveClass("open");
+
+    fireEvent.click(screen.getByLabelText("Close navigation menu"));
+    expect(sidebarMobile).not.toHaveClass("open");
+  });
+});
