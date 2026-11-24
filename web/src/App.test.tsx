@@ -1,7 +1,16 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import App, { type AppSeedData } from "./App";
-import { DEFAULT_FIRESTORE_DB_ID, hasFirebaseWebConfig, readFirebaseEnv } from "./lib/firebase";
+import {
+  DEFAULT_FIREBASE_AUTH_DOMAIN,
+  DEFAULT_FIREBASE_MESSAGING_SENDER_ID,
+  DEFAULT_FIREBASE_PROJECT_ID,
+  DEFAULT_FIRESTORE_DB_ID,
+  formatFirebaseAuthError,
+  getMissingFirebaseEnvVars,
+  hasFirebaseWebConfig,
+  readFirebaseEnv,
+} from "./lib/firebase";
 import {
   type AcademicYear,
   type ClassSection,
@@ -258,26 +267,42 @@ describe("EduNexOne Web Application", () => {
 
   it("3. Firebase configuration defaults to exact Android named Firestore DB and validates env keys", () => {
     const envCfg = readFirebaseEnv();
+    expect(envCfg.projectId).toBe(DEFAULT_FIREBASE_PROJECT_ID);
+    expect(envCfg.authDomain).toBe(DEFAULT_FIREBASE_AUTH_DOMAIN);
+    expect(envCfg.messagingSenderId).toBe(DEFAULT_FIREBASE_MESSAGING_SENDER_ID);
     expect(envCfg.databaseId).toBe(DEFAULT_FIRESTORE_DB_ID);
     expect(
       hasFirebaseWebConfig({
         apiKey: "test-api-key",
-        authDomain: "gen-lang-client-0899325634.firebaseapp.com",
-        projectId: "gen-lang-client-0899325634",
+        authDomain: DEFAULT_FIREBASE_AUTH_DOMAIN,
+        projectId: DEFAULT_FIREBASE_PROJECT_ID,
         storageBucket: "gen-lang-client-0899325634.firebasestorage.app",
-        messagingSenderId: "837629440169",
+        messagingSenderId: DEFAULT_FIREBASE_MESSAGING_SENDER_ID,
         appId: "1:837629440169:web:test123",
         databaseId: DEFAULT_FIRESTORE_DB_ID,
         emulatorHost: "",
       })
     ).toBe(true);
-    expect(
-      hasFirebaseWebConfig({
-        ...envCfg,
-        apiKey: "",
-        appId: "",
-      })
-    ).toBe(false);
+    const incompleteCfg = {
+      ...envCfg,
+      apiKey: "",
+      appId: "",
+    };
+    expect(hasFirebaseWebConfig(incompleteCfg)).toBe(false);
+    expect(getMissingFirebaseEnvVars(incompleteCfg)).toEqual([
+      "VITE_FIREBASE_API_KEY",
+      "VITE_FIREBASE_APP_ID",
+    ]);
+
+    const unauthMsg = formatFirebaseAuthError(
+      { code: "auth/unauthorized-domain", message: "Firebase: Error (auth/unauthorized-domain)." },
+      "en",
+      "edunex-find-my-item.vercel.app",
+      DEFAULT_FIREBASE_PROJECT_ID
+    );
+    expect(unauthMsg).toContain("edunex-find-my-item.vercel.app");
+    expect(unauthMsg).toContain(DEFAULT_FIREBASE_PROJECT_ID);
+    expect(unauthMsg).toContain("Authorized domains");
   });
 
   it("4. Dashboard routes navigate cleanly across Overview, Students, 9-Tab Profile, Teachers, Staff, and Academics", () => {

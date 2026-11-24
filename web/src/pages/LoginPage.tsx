@@ -7,6 +7,7 @@ interface LoginPageProps {
   lang: AppLang;
   navigate: (to: string) => void;
   hasFirebaseConfig: boolean;
+  missingFirebaseVars?: string[];
   isSignedIn: boolean;
   userEmail: string | null;
   userName: string | null;
@@ -29,6 +30,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   lang,
   navigate,
   hasFirebaseConfig,
+  missingFirebaseVars = [],
   isSignedIn,
   userEmail,
   userName,
@@ -98,6 +100,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       {!hasFirebaseConfig && (
         <div className="banner" role="alert">
           <span>{t(lang, "noFirebaseBanner")}</span>
+          {missingFirebaseVars.length > 0 && <code>{missingFirebaseVars.join(", ")}</code>}
         </div>
       )}
 

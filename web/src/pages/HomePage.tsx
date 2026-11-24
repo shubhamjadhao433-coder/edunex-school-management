@@ -12,6 +12,7 @@ interface HomePageProps {
   plans: SubscriptionPlanConfig[];
   isSignedIn: boolean;
   hasFirebaseConfig: boolean;
+  missingFirebaseVars?: string[];
 }
 
 export const HomePage: React.FC<HomePageProps> = ({
@@ -23,6 +24,7 @@ export const HomePage: React.FC<HomePageProps> = ({
   plans,
   isSignedIn,
   hasFirebaseConfig,
+  missingFirebaseVars = [],
 }) => {
   return (
     <div className="page-content" style={{ maxWidth: 1240 }}>
@@ -66,7 +68,7 @@ export const HomePage: React.FC<HomePageProps> = ({
       {!hasFirebaseConfig && (
         <div className="banner" role="status">
           <span>{t(lang, "noFirebaseBanner")}</span>
-          <code>VITE_FIRESTORE_DATABASE_ID</code>
+          {missingFirebaseVars.length > 0 && <code>{missingFirebaseVars.join(", ")}</code>}
         </div>
       )}
 

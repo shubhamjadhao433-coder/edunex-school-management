@@ -1,8 +1,20 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from "firebase/auth";
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from "firebase/auth";
 import type { Firestore } from "firebase/firestore";
 import type { AppLang } from "./i18n/strings";
-import { getFirebaseClients, hasFirebaseWebConfig } from "./lib/firebase";
+import {
+  formatFirebaseAuthError,
+  getFirebaseClients,
+  getMissingFirebaseEnvVars,
+  hasFirebaseWebConfig,
+} from "./lib/firebase";
 import {
   archiveAcademicYear,
   archiveClassSection,
@@ -133,6 +145,7 @@ export interface AppSeedData {
 export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }) => {
   const isTestMode = Boolean(testOverrides);
   const clients = useMemo(() => (isTestMode ? null : getFirebaseClients()), [isTestMode]);
+  const missingFirebaseVars = useMemo(() => (isTestMode ? [] : getMissingFirebaseEnvVars()), [isTestMode]);
   const hasConfig = isTestMode ? true : hasFirebaseWebConfig();
 
   const [route, setRoute] = useState<string>(
@@ -195,6 +208,15 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
 
   useEffect(() => {
     if (!clients) return;
+    getRedirectResult(clients.auth)
+      .then((res) => {
+        if (res?.user) {
+          navigate("/dashboard");
+        }
+      })
+      .catch((e) => {
+        setError(formatFirebaseAuthError(e, lang));
+      });
     const unsubAuth = onAuthStateChanged(clients.auth, async (user) => {
       setAuthUser(user);
       if (!user) {
@@ -250,8 +272,10 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
     if (testOverrides?.activeRole) return testOverrides.activeRole;
     if (isSuperAdmin) return "SUPER_ADMIN";
     if (activeSchool && authUser && activeSchool.ownerId === authUser.uid) return "SCHOOL_OWNER";
+    const myMembership = authUser ? members.find((m) => m.memberUid === authUser.uid) : undefined;
+    if (myMembership?.role) return myMembership.role;
     return profile?.activeRole || "TEACHER";
-  }, [testOverrides, isSuperAdmin, activeSchool, authUser, profile?.activeRole]);
+  }, [testOverrides, isSuperAdmin, activeSchool, authUser, members, profile?.activeRole]);
 
   // Active school subcollections
   useEffect(() => {
@@ -260,56 +284,92 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
     const sid = activeSchool.id;
     const uid = authUser.uid;
     const isLeadership = ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL"].includes(activeRole);
+    const isFinanceOrLeadership = isLeadership || activeRole === "ACCOUNTANT";
     const isParent = activeRole === "PARENT";
+    const isStudent = activeRole === "STUDENT";
     const isTeacher = activeRole === "TEACHER";
     const onErr = (e: Error) => setError(e.message);
 
     const unsubs = [
       observeSchoolMembers(db, sid, activeSchool.ownerId, uid, isSuperAdmin, setMembers, () => {}),
-      observeSchoolSubcollection<Student>(
+      observeSchoolSubcollection<SchoolClass>(db, sid, "classes", uid, {}, setClasses, () => {}),
+      observeSchoolSubcollection<ClassSection>(db, sid, "sections", uid, {}, setSections, () => {}),
+      observeSchoolSubcollection<AcademicYear>(db, sid, "academic_years", uid, {}, setAcademicYears, () => {}),
+      observeSchoolSubcollection<SubjectItem>(db, sid, "subjects", uid, {}, setSubjects, () => {}),
+      observeSchoolSubcollection<StudentEnrollment>(
         db,
         sid,
-        "students",
+        "student_enrollments",
         uid,
-        isSuperAdmin ? {} : isParent ? { parentOnlyUid: uid } : { filterByAccessible: true },
-        setStudents,
-        onErr
-      ),
-      observeSchoolSubcollection<Teacher>(
-        db,
-        sid,
-        "teachers",
-        uid,
-        isSuperAdmin ? {} : isTeacher ? { selfTeacherUid: uid } : { filterByAccessible: true },
-        setTeachers,
+        isSuperAdmin || isLeadership ? {} : { filterByAccessible: true },
+        setEnrollments,
         () => {}
       ),
-      observeSchoolSubcollection<StaffMember>(
+      observeSchoolSubcollection<StudentTransferRecord>(
         db,
         sid,
-        "staff",
+        "student_transfers",
         uid,
-        isSuperAdmin ? {} : { filterByAccessible: true },
-        setStaff,
+        isSuperAdmin || isLeadership ? {} : { filterByAccessible: true },
+        setTransfers,
         () => {}
       ),
-      observeSchoolSubcollection<SchoolClass>(db, sid, "classes", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setClasses, () => {}),
-      observeSchoolSubcollection<ClassSection>(db, sid, "sections", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setSections, () => {}),
-      observeSchoolSubcollection<AcademicYear>(db, sid, "academic_years", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setAcademicYears, () => {}),
-      observeSchoolSubcollection<SubjectItem>(db, sid, "subjects", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setSubjects, () => {}),
-      observeSchoolSubcollection<StudentEnrollment>(db, sid, "student_enrollments", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setEnrollments, () => {}),
-      observeSchoolSubcollection<StudentTransferRecord>(db, sid, "student_transfers", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setTransfers, () => {}),
-      observeSchoolSubcollection<StudentPromotionRecord>(db, sid, "student_promotions", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setPromotions, () => {}),
+      observeSchoolSubcollection<StudentPromotionRecord>(
+        db,
+        sid,
+        "student_promotions",
+        uid,
+        isSuperAdmin || isLeadership ? {} : { filterByAccessible: true },
+        setPromotions,
+        () => {}
+      ),
       observeSchoolSubcollection<AttendanceRecord>(db, sid, "attendance", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setAttendance, () => {}),
       observeSchoolSubcollection<FeeRecord>(db, sid, "fees", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setFees, () => {}),
       observeSchoolSubcollection<SchoolNotification>(db, sid, "notifications", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setNotifications, () => {}),
       observeParentLinks(db, sid, uid, isLeadership || isSuperAdmin, setParentLinks, () => {}),
       observeDocuments(db, sid, "student_documents", uid, isLeadership || isSuperAdmin, setStudentDocs, () => {}),
     ];
+    if (!isStudent) {
+      unsubs.push(
+        observeSchoolSubcollection<Student>(
+          db,
+          sid,
+          "students",
+          uid,
+          isSuperAdmin ? {} : isParent ? { parentOnlyUid: uid } : { filterByAccessible: true },
+          setStudents,
+          onErr
+        )
+      );
+    } else {
+      setStudents([]);
+    }
+    if (isSuperAdmin || isFinanceOrLeadership || isTeacher) {
+      unsubs.push(
+        observeSchoolSubcollection<Teacher>(
+          db,
+          sid,
+          "teachers",
+          uid,
+          isSuperAdmin || isFinanceOrLeadership ? {} : { selfTeacherUid: uid },
+          setTeachers,
+          () => {}
+        )
+      );
+    } else {
+      setTeachers([]);
+    }
+    if (isSuperAdmin || isFinanceOrLeadership) {
+      unsubs.push(observeSchoolSubcollection<StaffMember>(db, sid, "staff", uid, {}, setStaff, () => {}));
+    } else {
+      setStaff([]);
+    }
     if (isLeadership || isSuperAdmin) {
       unsubs.push(
         observeSchoolSubcollection<StudentMedicalNote>(db, sid, "student_medical_notes", uid, {}, setMedicalNotes, () => {})
       );
+    } else {
+      setMedicalNotes([]);
     }
     return () => unsubs.forEach((u) => u());
   }, [clients, authUser, activeSchool, activeRole, isSuperAdmin]);
@@ -326,7 +386,20 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
       await signInWithPopup(clients.auth, clients.googleProvider);
       navigate("/dashboard");
     } catch (e) {
-      setError((e as Error).message);
+      const code =
+        typeof e === "object" && e !== null && "code" in e
+          ? String((e as { code?: unknown }).code || "")
+          : "";
+      if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
+        try {
+          await signInWithRedirect(clients.auth, clients.googleProvider);
+          return;
+        } catch (redirectErr) {
+          setError(formatFirebaseAuthError(redirectErr, lang));
+        }
+      } else {
+        setError(formatFirebaseAuthError(e, lang));
+      }
     } finally {
       setBusy(false);
     }
@@ -365,6 +438,7 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
         plans={plans}
         isSignedIn={isSignedIn}
         hasFirebaseConfig={hasConfig}
+        missingFirebaseVars={missingFirebaseVars}
       />
     );
   }
@@ -375,6 +449,7 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
         lang={lang}
         navigate={navigate}
         hasFirebaseConfig={hasConfig}
+        missingFirebaseVars={missingFirebaseVars}
         isSignedIn={isSignedIn}
         userEmail={userEmail}
         userName={userName}
