@@ -20,16 +20,27 @@ import type { User } from "firebase/auth";
 import { SUPER_ADMIN_EMAIL } from "../lib/firebase";
 import {
   Phase3Validator,
+  Phase4Validator,
+  effectivePaidAmountInr,
+  netPayableInr,
+  pendingAmountInr,
   type AcademicYear,
+  type AttendanceRecord,
+  type AttendanceSession,
   type AttendanceStatus,
   type AuditLog,
   type BillingCycle,
   type ClassSection,
+  type FeeCategory,
+  type FeeFrequency,
+  type FeePaymentRecord,
   type FeeRecord,
+  type FeeStructure,
   type MembershipStatus,
   type NotificationCategory,
   type ParentLinkStatus,
   type ParentStudentLink,
+  type PaymentMethodType,
   type PersonDocument,
   type School,
   type SchoolClass,
@@ -43,6 +54,7 @@ import {
   type SubscriptionStatus,
   type SupportTicket,
   type Teacher,
+  type TeacherAttendanceRecord,
   type TicketStatus,
   type UserProfile,
   type UserRole,
@@ -774,12 +786,16 @@ export async function markStudentAttendance(
   status: AttendanceStatus,
   markedByName: string
 ) {
+  const parentUids = Array.from(
+    new Set([...(student.parentUids || []), ...(student.parentUid ? [student.parentUid] : [])])
+  );
   const docId = `${student.id}_${dateKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
   const ref = doc(db, "schools", school.id, "attendance", docId);
   const snap = await getDoc(ref);
   if (snap.exists()) {
     await updateDoc(ref, {
       status,
+      markedByUid: user.uid,
       markedByName: markedByName.trim().slice(0, 80) || "Staff",
       updatedAt: serverTimestamp(),
     });
@@ -788,17 +804,25 @@ export async function markStudentAttendance(
       schoolId: school.id,
       schoolOwnerId: school.ownerId,
       accessibleUids: staffAccessibleUids(school, user.uid),
+      parentUids,
       studentId: student.id,
       studentName: student.fullName,
       className: student.className,
       section: student.section,
+      classId: student.classId || "",
+      sectionId: student.sectionId || "",
+      academicYearId: student.academicYearId || "default",
+      academicYear: student.academicYear || school.academicYear,
       dateKey,
+      session: "DAILY",
       status,
+      markedByUid: user.uid,
       markedByName: markedByName.trim().slice(0, 80) || "Staff",
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
     if (student.parentUid) payload.parentUid = student.parentUid;
+    else if (parentUids[0]) payload.parentUid = parentUids[0];
     await setDoc(ref, payload);
   }
 }
@@ -810,24 +834,36 @@ export async function createFeeInvoice(
   student: Student,
   input: { title: string; amountInr: number; discountInr: number; lateFeeInr: number; dueDate: string }
 ) {
+  const parentUids = Array.from(
+    new Set([...(student.parentUids || []), ...(student.parentUid ? [student.parentUid] : [])])
+  );
   const ref = doc(collection(db, "schools", school.id, "fees"));
   const payload: Record<string, unknown> = {
     schoolId: school.id,
     schoolOwnerId: school.ownerId,
     accessibleUids: staffAccessibleUids(school, user.uid),
+    parentUids,
     studentId: student.id,
     studentName: student.fullName,
     className: `${student.className}-${student.section}`,
+    classId: student.classId || "",
+    section: student.section || "",
+    sectionId: student.sectionId || "",
+    academicYearId: student.academicYearId || "default",
+    academicYear: student.academicYear || school.academicYear,
+    category: "TUITION",
     title: input.title.trim(),
     amountInr: Math.max(1, Math.round(input.amountInr)),
     discountInr: Math.max(0, Math.round(input.discountInr)),
     lateFeeInr: Math.max(0, Math.round(input.lateFeeInr)),
+    paidAmountInr: 0,
     dueDate: input.dueDate.trim(),
     status: "PENDING",
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
   if (student.parentUid) payload.parentUid = student.parentUid;
+  else if (parentUids[0]) payload.parentUid = parentUids[0];
   await setDoc(ref, payload);
   await logAudit(db, user, {
     schoolId: school.id,
@@ -860,13 +896,63 @@ export async function verifyAndMarkFeePaid(
   fee: FeeRecord,
   paymentMethod: string
 ) {
-  const receipt = `RCP-${todayKey().replaceAll("-", "").slice(2)}-${Math.floor(1000 + Math.random() * 9000)}`;
-  await updateDoc(doc(db, "schools", school.id, "fees", fee.id), {
+  const receipt = Phase4Validator.generateReceiptNumber(todayKey());
+  const net = netPayableInr(fee);
+  const remaining = pendingAmountInr(fee);
+  const payAmount = remaining > 0 ? remaining : net;
+  const methodUpper = paymentMethod.toUpperCase().includes("UPI")
+    ? "UPI"
+    : paymentMethod.toUpperCase().includes("BANK")
+    ? "BANK_TRANSFER"
+    : paymentMethod.toUpperCase().includes("CHEQUE")
+    ? "CHEQUE"
+    : "CASH";
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, "schools", school.id, "fees", fee.id), {
     status: "PAID",
+    paidAmountInr: net,
+    lastPaymentDate: todayKey(),
     receiptNumber: receipt,
     paymentMethod: paymentMethod.trim().slice(0, 40) || "Cash",
     updatedAt: serverTimestamp(),
   });
+
+  const parentUids = Array.from(
+    new Set([...(fee.parentUids || []), ...(fee.parentUid ? [fee.parentUid] : [])])
+  );
+  const paymentPayload: Record<string, unknown> = {
+    schoolId: school.id,
+    schoolOwnerId: school.ownerId,
+    accessibleUids: staffAccessibleUids(school, user.uid),
+    parentUids,
+    feeId: fee.id,
+    feeTitle: fee.title,
+    category: fee.category || "TUITION",
+    studentId: fee.studentId,
+    studentName: fee.studentName,
+    admissionNo: "",
+    className: fee.className,
+    section: fee.section || "",
+    academicYearId: fee.academicYearId || "default",
+    academicYear: fee.academicYear || school.academicYear,
+    receiptNumber: receipt,
+    totalInvoiceAmountInr: net,
+    amountPaidInr: payAmount,
+    remainingBalanceInr: 0,
+    paymentDate: todayKey(),
+    paymentMethod: methodUpper,
+    recordedByUid: user.uid,
+    recordedByName: (user.displayName || user.email || "Accountant").slice(0, 80),
+    schoolName: school.schoolName,
+    createdAt: serverTimestamp(),
+  };
+  if (fee.parentUid) paymentPayload.parentUid = fee.parentUid;
+  else if (parentUids[0]) paymentPayload.parentUid = parentUids[0];
+  if (fee.paymentReference) paymentPayload.referenceNumber = fee.paymentReference;
+  batch.set(doc(collection(db, "schools", school.id, "fee_payments")), paymentPayload);
+
+  await batch.commit();
   await logAudit(db, user, {
     schoolId: school.id,
     schoolName: school.schoolName,
@@ -2116,3 +2202,469 @@ export async function seedSampleCampusData(db: Firestore, user: User, school: Sc
 
   await batch.commit();
 }
+
+// ==================== PHASE 4A ACADEMIC OPERATIONS ====================
+
+export async function saveBatchStudentAttendance(
+  db: Firestore,
+  user: User,
+  school: School,
+  entries: Array<{ student: Student; status: AttendanceStatus; remarks?: string | null }>,
+  input: {
+    dateKey: string;
+    session: AttendanceSession;
+    academicYearId: string;
+    academicYearName: string;
+    markedByRole: UserRole;
+  },
+  existingRecords: AttendanceRecord[]
+): Promise<number> {
+  if (entries.length === 0) throw new Error("Select at least one student to mark attendance.");
+  const col = collection(db, "schools", school.id, "attendance");
+  const markerName = (user.displayName || user.email || "Staff").trim().slice(0, 80);
+  const accessible = staffAccessibleUids(school, user.uid);
+  const existingMap = new Map(existingRecords.map((r) => [r.id, r]));
+
+  for (let i = 0; i < entries.length; i += 250) {
+    const chunk = entries.slice(i, i + 250);
+    const batch = writeBatch(db);
+    chunk.forEach(({ student, status, remarks }) => {
+      const detId = Phase4Validator.deterministicStudentAttendanceId(
+        student.id,
+        input.academicYearId || student.academicYearId || "default",
+        input.dateKey,
+        input.session
+      );
+      const legacyId = `${student.id}_${input.dateKey.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+      const existing =
+        existingMap.get(detId) || (input.session === "DAILY" ? existingMap.get(legacyId) : undefined);
+      const ref = existing ? doc(col, existing.id) : doc(col, detId);
+      const cleanRemarks = remarks?.trim() || null;
+
+      if (existing) {
+        const updates: UpdateData<DocumentData> = {
+          status,
+          session: input.session,
+          markedByUid: user.uid,
+          markedByName: markerName,
+          markedByRole: input.markedByRole,
+          updatedAt: serverTimestamp(),
+        };
+        if (cleanRemarks) updates.remarks = cleanRemarks;
+        batch.update(ref, updates);
+      } else {
+        const parentUids = Array.from(
+          new Set([...(student.parentUids || []), ...(student.parentUid ? [student.parentUid] : [])])
+        );
+        const payload: Record<string, unknown> = {
+          schoolId: school.id,
+          schoolOwnerId: school.ownerId,
+          accessibleUids: accessible,
+          parentUids,
+          studentId: student.id,
+          studentName: student.fullName,
+          className: student.className,
+          section: student.section,
+          classId: student.classId || "",
+          sectionId: student.sectionId || "",
+          academicYearId: input.academicYearId || student.academicYearId || "default",
+          academicYear: input.academicYearName || student.academicYear || school.academicYear,
+          dateKey: input.dateKey,
+          session: input.session,
+          status,
+          markedByUid: user.uid,
+          markedByName: markerName,
+          markedByRole: input.markedByRole,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (student.parentUid) payload.parentUid = student.parentUid;
+        else if (parentUids[0]) payload.parentUid = parentUids[0];
+        if (cleanRemarks) payload.remarks = cleanRemarks;
+        batch.set(ref, payload);
+      }
+    });
+    await batch.commit();
+  }
+
+  await logAudit(db, user, {
+    schoolId: school.id,
+    schoolName: school.schoolName,
+    schoolOwnerId: school.ownerId,
+    action: "STUDENT_ATTENDANCE_BATCH",
+    details: `Marked ${entries.length} student(s) on ${input.dateKey} (${input.session})`,
+  });
+  return entries.length;
+}
+
+export async function markOrCorrectTeacherAttendance(
+  db: Firestore,
+  user: User,
+  school: School,
+  teacher: Teacher,
+  input: {
+    dateKey: string;
+    status: AttendanceStatus;
+    checkInTime?: string | null;
+    remarks?: string | null;
+    academicYearId: string;
+    academicYearName: string;
+  },
+  existingRecord?: TeacherAttendanceRecord | null
+) {
+  const actorName = (user.displayName || user.email || "School Admin").trim().slice(0, 80);
+  const col = collection(db, "schools", school.id, "teacher_attendance");
+  const detId = Phase4Validator.deterministicTeacherAttendanceId(
+    teacher.id,
+    input.academicYearId || "default",
+    input.dateKey
+  );
+  const ref = existingRecord ? doc(col, existingRecord.id) : doc(col, detId);
+  const exists = Boolean(existingRecord) || (await getDoc(ref)).exists();
+
+  if (exists) {
+    const updates: UpdateData<DocumentData> = {
+      status: input.status,
+      correctedByUid: user.uid,
+      correctedByName: actorName,
+      updatedAt: serverTimestamp(),
+    };
+    if (input.checkInTime?.trim()) updates.checkInTime = input.checkInTime.trim();
+    if (input.remarks?.trim()) updates.remarks = input.remarks.trim();
+    await updateDoc(ref, updates);
+  } else {
+    const payload: Record<string, unknown> = {
+      schoolId: school.id,
+      schoolOwnerId: school.ownerId,
+      teacherId: teacher.id,
+      teacherName: teacher.fullName,
+      employeeCode: teacher.employeeCode,
+      department: teacher.department,
+      academicYearId: input.academicYearId || "default",
+      academicYear: input.academicYearName || school.academicYear,
+      dateKey: input.dateKey,
+      status: input.status,
+      markedByUid: user.uid,
+      markedByName: actorName,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (teacher.teacherUid) payload.teacherUid = teacher.teacherUid;
+    if (input.checkInTime?.trim()) payload.checkInTime = input.checkInTime.trim();
+    if (input.remarks?.trim()) payload.remarks = input.remarks.trim();
+    await setDoc(ref, payload);
+  }
+
+  await logAudit(db, user, {
+    schoolId: school.id,
+    schoolName: school.schoolName,
+    schoolOwnerId: school.ownerId,
+    action: exists ? "TEACHER_ATTENDANCE_CORRECTED" : "TEACHER_ATTENDANCE_MARKED",
+    details: `${teacher.fullName}: ${input.status} (${input.dateKey})`,
+  });
+}
+
+export async function saveFeeStructure(
+  db: Firestore,
+  user: User,
+  school: School,
+  editing: FeeStructure | null,
+  input: {
+    name: string;
+    category: FeeCategory;
+    customCategoryName?: string | null;
+    amountInr: number;
+    frequency: FeeFrequency;
+    applicableClassId: string;
+    applicableClassName: string;
+    academicYearId: string;
+    academicYearName: string;
+    dueDate?: string | null;
+    description?: string | null;
+    active: boolean;
+  }
+) {
+  if (!input.name.trim()) throw new Error("Fee structure name is required.");
+  if (!Number.isFinite(input.amountInr) || input.amountInr <= 0) {
+    throw new Error("Fee amount must be greater than ₹0.");
+  }
+  const col = collection(db, "schools", school.id, "fee_structures");
+  const ref = editing ? doc(col, editing.id) : doc(col);
+  const payload: Record<string, unknown> = {
+    schoolId: school.id,
+    schoolOwnerId: school.ownerId,
+    academicYearId: input.academicYearId || "default",
+    academicYear: input.academicYearName || school.academicYear,
+    name: input.name.trim(),
+    category: input.category,
+    amountInr: Math.round(input.amountInr),
+    frequency: input.frequency,
+    applicableClassId: input.applicableClassId || "ALL",
+    applicableClassName: input.applicableClassName || "All Classes",
+    active: input.active,
+    createdByUid: user.uid,
+    createdByName: (user.displayName || user.email || "Accounts").slice(0, 80),
+    updatedAt: serverTimestamp(),
+  };
+  if (input.category === "OTHER" && input.customCategoryName?.trim()) {
+    payload.customCategoryName = input.customCategoryName.trim();
+  }
+  if (input.dueDate?.trim()) payload.dueDate = input.dueDate.trim();
+  if (input.description?.trim()) payload.description = input.description.trim();
+
+  if (editing) {
+    await updateDoc(ref, payload);
+  } else {
+    await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
+  }
+  await logAudit(db, user, {
+    schoolId: school.id,
+    schoolName: school.schoolName,
+    schoolOwnerId: school.ownerId,
+    action: editing ? "FEE_STRUCTURE_UPDATED" : "FEE_STRUCTURE_CREATED",
+    details: `${input.name.trim()} (₹${Math.round(input.amountInr)})`,
+  });
+}
+
+export async function assignFeesToStudents(
+  db: Firestore,
+  user: User,
+  school: School,
+  targetStudents: Student[],
+  input: {
+    title: string;
+    category: FeeCategory;
+    customCategory?: string | null;
+    amountInr: number;
+    discountInr: number;
+    lateFeeInr: number;
+    dueDate: string;
+    academicYearId: string;
+    academicYearName: string;
+    feeStructureId?: string | null;
+  },
+  existingFees: FeeRecord[]
+): Promise<{ createdCount: number; skippedDuplicateCount: number }> {
+  if (targetStudents.length === 0) throw new Error("Select at least one active student.");
+  if (!Number.isFinite(input.amountInr) || input.amountInr <= 0) {
+    throw new Error("Fee amount must be greater than ₹0.");
+  }
+  if (input.discountInr > input.amountInr) {
+    throw new Error("Discount cannot exceed base fee amount.");
+  }
+
+  const existingIds = new Set(existingFees.map((f) => f.id));
+  const accessible = staffAccessibleUids(school, user.uid);
+  const col = collection(db, "schools", school.id, "fees");
+  let createdCount = 0;
+  let skippedDuplicateCount = 0;
+
+  const toCreate: Array<{ ref: ReturnType<typeof doc>; payload: Record<string, unknown> }> = [];
+  for (const stu of targetStudents) {
+    const resolvedAyId = input.academicYearId || stu.academicYearId || "default";
+    const docRef = input.feeStructureId
+      ? doc(col, Phase4Validator.deterministicFeeInvoiceId(stu.id, input.feeStructureId, resolvedAyId))
+      : doc(col);
+    if (input.feeStructureId && existingIds.has(docRef.id)) {
+      skippedDuplicateCount++;
+      continue;
+    }
+    const duplicateTitle =
+      !input.feeStructureId &&
+      existingFees.some(
+        (f) =>
+          f.studentId === stu.id &&
+          f.title.trim().toLowerCase() === input.title.trim().toLowerCase() &&
+          f.dueDate === input.dueDate
+      );
+    if (duplicateTitle) {
+      skippedDuplicateCount++;
+      continue;
+    }
+    const parentUids = Array.from(
+      new Set([...(stu.parentUids || []), ...(stu.parentUid ? [stu.parentUid] : [])])
+    );
+    const payload: Record<string, unknown> = {
+      schoolId: school.id,
+      schoolOwnerId: school.ownerId,
+      accessibleUids: accessible,
+      parentUids,
+      studentId: stu.id,
+      studentName: stu.fullName,
+      className: stu.className,
+      section: stu.section,
+      classId: stu.classId || "",
+      sectionId: stu.sectionId || "",
+      academicYearId: resolvedAyId,
+      academicYear: input.academicYearName || stu.academicYear || school.academicYear,
+      category: input.category,
+      title: input.title.trim(),
+      amountInr: Math.round(input.amountInr),
+      discountInr: Math.max(0, Math.round(input.discountInr)),
+      lateFeeInr: Math.max(0, Math.round(input.lateFeeInr)),
+      paidAmountInr: 0,
+      dueDate: input.dueDate.trim(),
+      status: "PENDING",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (input.feeStructureId) payload.feeStructureId = input.feeStructureId;
+    if (input.customCategory?.trim()) payload.customCategory = input.customCategory.trim();
+    if (stu.parentUid) payload.parentUid = stu.parentUid;
+    else if (parentUids[0]) payload.parentUid = parentUids[0];
+
+    toCreate.push({ ref: docRef, payload });
+    createdCount++;
+  }
+
+  for (let i = 0; i < toCreate.length; i += 250) {
+    const batch = writeBatch(db);
+    toCreate.slice(i, i + 250).forEach((item) => batch.set(item.ref, item.payload));
+    await batch.commit();
+  }
+
+  if (createdCount > 0) {
+    await logAudit(db, user, {
+      schoolId: school.id,
+      schoolName: school.schoolName,
+      schoolOwnerId: school.ownerId,
+      action: "FEES_ASSIGNED",
+      details: `Assigned '${input.title.trim()}' to ${createdCount} student(s) (skipped ${skippedDuplicateCount})`,
+    });
+  }
+  return { createdCount, skippedDuplicateCount };
+}
+
+export async function recordFeePaymentAndIssueReceipt(
+  db: Firestore,
+  user: User,
+  school: School,
+  fee: FeeRecord,
+  student: Student | undefined,
+  input: {
+    amountPaidInr: number;
+    paymentDate: string;
+    paymentMethod: PaymentMethodType;
+    customMethodName?: string | null;
+    referenceNumber?: string | null;
+    remarks?: string | null;
+  }
+): Promise<FeePaymentRecord> {
+  const feeRef = doc(db, "schools", school.id, "fees", fee.id);
+  const latestSnap = await getDoc(feeRef);
+  const latestData = latestSnap.exists() ? (latestSnap.data() as Partial<FeeRecord>) : fee;
+  const totalNet = netPayableInr({ ...fee, ...latestData });
+  const alreadyPaid = effectivePaidAmountInr({ ...fee, ...latestData });
+  const remaining = Math.max(0, totalNet - alreadyPaid);
+
+  const errMsg = Phase4Validator.validatePaymentAmount(input.amountPaidInr, remaining);
+  if (errMsg) throw new Error(errMsg);
+
+  const newPaid = alreadyPaid + Math.round(input.amountPaidInr);
+  const newRemaining = Math.max(0, totalNet - newPaid);
+  const newStatus = newRemaining === 0 ? "PAID" : "PARTIAL";
+  const receiptNumber = Phase4Validator.generateReceiptNumber(input.paymentDate);
+  const recorderName = (user.displayName || user.email || "Accounts").trim().slice(0, 80);
+
+  const paymentRef = doc(collection(db, "schools", school.id, "fee_payments"));
+  const parentUids = Array.from(
+    new Set([
+      ...(fee.parentUids || []),
+      ...(student?.parentUids || []),
+      ...(fee.parentUid ? [fee.parentUid] : []),
+      ...(student?.parentUid ? [student.parentUid] : []),
+    ])
+  );
+
+  const paymentPayload: Record<string, unknown> = {
+    schoolId: school.id,
+    schoolOwnerId: school.ownerId,
+    accessibleUids: staffAccessibleUids(school, user.uid),
+    parentUids,
+    feeId: fee.id,
+    feeTitle: fee.title,
+    category: fee.category || "TUITION",
+    studentId: fee.studentId,
+    studentName: fee.studentName,
+    admissionNo: student?.admissionNo || "",
+    className: fee.className,
+    section: fee.section || student?.section || "",
+    academicYearId: fee.academicYearId || student?.academicYearId || "default",
+    academicYear: fee.academicYear || student?.academicYear || school.academicYear,
+    receiptNumber,
+    totalInvoiceAmountInr: totalNet,
+    amountPaidInr: Math.round(input.amountPaidInr),
+    remainingBalanceInr: newRemaining,
+    paymentDate: input.paymentDate,
+    paymentMethod: input.paymentMethod,
+    recordedByUid: user.uid,
+    recordedByName: recorderName,
+    schoolName: school.schoolName,
+    createdAt: serverTimestamp(),
+  };
+  if (fee.parentUid || student?.parentUid || parentUids[0]) {
+    paymentPayload.parentUid = fee.parentUid || student?.parentUid || parentUids[0];
+  }
+  if (input.paymentMethod === "OTHER" && input.customMethodName?.trim()) {
+    paymentPayload.customMethodName = input.customMethodName.trim();
+  }
+  if (input.referenceNumber?.trim()) paymentPayload.referenceNumber = input.referenceNumber.trim();
+  if (input.remarks?.trim()) paymentPayload.remarks = input.remarks.trim();
+
+  const feeUpdates: UpdateData<DocumentData> = {
+    paidAmountInr: newPaid,
+    status: newStatus,
+    lastPaymentDate: input.paymentDate,
+    receiptNumber,
+    paymentMethod:
+      input.paymentMethod === "OTHER" && input.customMethodName?.trim()
+        ? input.customMethodName.trim()
+        : input.paymentMethod,
+    updatedAt: serverTimestamp(),
+  };
+  if (input.referenceNumber?.trim()) feeUpdates.paymentReference = input.referenceNumber.trim();
+
+  const batch = writeBatch(db);
+  batch.update(feeRef, feeUpdates);
+  batch.set(paymentRef, paymentPayload);
+  await batch.commit();
+
+  await logAudit(db, user, {
+    schoolId: school.id,
+    schoolName: school.schoolName,
+    schoolOwnerId: school.ownerId,
+    action: "FEE_PAYMENT_RECORDED",
+    details: `Receipt ${receiptNumber}: ₹${Math.round(input.amountPaidInr)} for ${fee.studentName} (Bal ₹${newRemaining})`,
+  });
+
+  return {
+    id: paymentRef.id,
+    schoolId: school.id,
+    schoolOwnerId: school.ownerId,
+    feeId: fee.id,
+    feeTitle: fee.title,
+    category: fee.category || "TUITION",
+    studentId: fee.studentId,
+    studentName: fee.studentName,
+    admissionNo: student?.admissionNo || "",
+    className: fee.className,
+    section: fee.section || student?.section || "",
+    academicYearId: fee.academicYearId || student?.academicYearId || "default",
+    academicYear: fee.academicYear || student?.academicYear || school.academicYear,
+    receiptNumber,
+    totalInvoiceAmountInr: totalNet,
+    amountPaidInr: Math.round(input.amountPaidInr),
+    remainingBalanceInr: newRemaining,
+    paymentDate: input.paymentDate,
+    paymentMethod: input.paymentMethod,
+    customMethodName: input.customMethodName?.trim() || null,
+    referenceNumber: input.referenceNumber?.trim() || null,
+    remarks: input.remarks?.trim() || null,
+    recordedByUid: user.uid,
+    recordedByName: recorderName,
+    schoolName: school.schoolName,
+    parentUid: (paymentPayload.parentUid as string | undefined) || null,
+    parentUids,
+  };
+}
+

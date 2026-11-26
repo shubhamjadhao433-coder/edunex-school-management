@@ -18,8 +18,19 @@ export type VerificationStatus =
   | "SUSPENDED";
 export type SubscriptionStatus = "TRIAL" | "ACTIVE" | "EXPIRED";
 export type MembershipStatus = "PENDING" | "ACTIVE" | "SUSPENDED";
-export type AttendanceStatus = "PRESENT" | "ABSENT" | "LATE";
-export type FeeStatus = "PENDING" | "AWAITING_VERIFICATION" | "PAID";
+export type AttendanceStatus = "PRESENT" | "ABSENT" | "LATE" | "LEAVE";
+export type AttendanceSession = "DAILY" | "MORNING" | "AFTERNOON";
+export type FeeStatus = "PENDING" | "PARTIAL" | "AWAITING_VERIFICATION" | "PAID";
+export type FeeCategory =
+  | "TUITION"
+  | "ADMISSION"
+  | "EXAMINATION"
+  | "TRANSPORT"
+  | "LIBRARY"
+  | "LAB"
+  | "OTHER";
+export type FeeFrequency = "ONE_TIME" | "MONTHLY" | "QUARTERLY" | "TERM" | "ANNUAL";
+export type PaymentMethodType = "CASH" | "BANK_TRANSFER" | "UPI" | "CHEQUE" | "OTHER";
 export type NotificationCategory = "ANNOUNCEMENT" | "FEE_ALERT" | "ATTENDANCE" | "VERIFICATION";
 export type TicketStatus = "OPEN" | "IN_PROGRESS" | "WAITING_FOR_RESPONSE" | "RESOLVED" | "CLOSED";
 export type StaffCategory =
@@ -383,9 +394,60 @@ export interface AttendanceRecord {
   studentName: string;
   className: string;
   section: string;
+  classId?: string;
+  sectionId?: string;
+  academicYearId?: string;
+  academicYear?: string;
+  dateKey: string;
+  session?: AttendanceSession;
+  status: AttendanceStatus;
+  remarks?: string | null;
+  markedByUid?: string;
+  markedByName: string;
+  markedByRole?: string;
+  parentUid?: string | null;
+  parentUids?: string[];
+}
+
+export interface TeacherAttendanceRecord {
+  id: string;
+  schoolId: string;
+  schoolOwnerId?: string;
+  teacherId: string;
+  teacherUid?: string | null;
+  teacherName: string;
+  employeeCode: string;
+  department: string;
+  academicYearId: string;
+  academicYear: string;
   dateKey: string;
   status: AttendanceStatus;
+  checkInTime?: string | null;
+  remarks?: string | null;
+  markedByUid: string;
   markedByName: string;
+  correctedByUid?: string | null;
+  correctedByName?: string | null;
+}
+
+export interface FeeStructure {
+  id: string;
+  schoolId: string;
+  schoolOwnerId?: string;
+  academicYearId: string;
+  academicYear: string;
+  name: string;
+  category: FeeCategory;
+  customCategoryName?: string | null;
+  amountInr: number;
+  frequency: FeeFrequency;
+  applicableClassId: string;
+  applicableClassName: string;
+  dueDate?: string | null;
+  description?: string | null;
+  active: boolean;
+  createdByUid?: string;
+  createdByName?: string;
 }
 
 export interface FeeRecord {
@@ -394,15 +456,57 @@ export interface FeeRecord {
   studentId: string;
   studentName: string;
   className: string;
+  classId?: string;
+  section?: string;
+  sectionId?: string;
+  academicYearId?: string;
+  academicYear?: string;
+  feeStructureId?: string | null;
+  category?: FeeCategory;
+  customCategory?: string | null;
   title: string;
   amountInr: number;
   discountInr: number;
   lateFeeInr: number;
+  paidAmountInr?: number;
+  lastPaymentDate?: string | null;
   dueDate: string;
   status: FeeStatus;
   receiptNumber?: string | null;
   paymentMethod?: string | null;
   paymentReference?: string | null;
+  parentUid?: string | null;
+  parentUids?: string[];
+}
+
+export interface FeePaymentRecord {
+  id: string;
+  schoolId: string;
+  schoolOwnerId?: string;
+  feeId: string;
+  feeTitle: string;
+  category: FeeCategory | string;
+  studentId: string;
+  studentName: string;
+  admissionNo: string;
+  className: string;
+  section: string;
+  academicYearId: string;
+  academicYear: string;
+  receiptNumber: string;
+  totalInvoiceAmountInr: number;
+  amountPaidInr: number;
+  remainingBalanceInr: number;
+  paymentDate: string;
+  paymentMethod: PaymentMethodType | string;
+  customMethodName?: string | null;
+  referenceNumber?: string | null;
+  remarks?: string | null;
+  recordedByUid: string;
+  recordedByName: string;
+  schoolName: string;
+  parentUid?: string | null;
+  parentUids?: string[];
 }
 
 export interface SchoolNotification {
@@ -553,6 +657,18 @@ export function netPayableInr(fee: FeeRecord): number {
   return Math.max(0, (fee.amountInr || 0) - (fee.discountInr || 0) + (fee.lateFeeInr || 0));
 }
 
+export function effectivePaidAmountInr(fee: FeeRecord): number {
+  const net = netPayableInr(fee);
+  if (fee.status === "PAID" && (!fee.paidAmountInr || fee.paidAmountInr <= 0)) {
+    return net;
+  }
+  return Math.min(Math.max(0, fee.paidAmountInr || 0), net);
+}
+
+export function pendingAmountInr(fee: FeeRecord): number {
+  return Math.max(0, netPayableInr(fee) - effectivePaidAmountInr(fee));
+}
+
 export function computeSuperAdminKpis(
   schools: School[],
   students: Student[],
@@ -574,9 +690,7 @@ export function computeSuperAdminKpis(
   const mrrInr = schools
     .filter((s) => s.subscriptionStatus === "ACTIVE")
     .reduce((acc, s) => acc + (s.monthlyPriceInr || 0), 0);
-  const feePaidTotal = fees
-    .filter((f) => f.status === "PAID")
-    .reduce((acc, f) => acc + netPayableInr(f), 0);
+  const feePaidTotal = fees.reduce((acc, f) => acc + effectivePaidAmountInr(f), 0);
   return {
     totalSchools: schools.length,
     pendingApplications,
@@ -611,12 +725,8 @@ export function computeSchoolAdminKpis(
   const todays = attendance.filter((a) => a.dateKey === todayDateKey);
   const todaysPresent = todays.filter((a) => a.status === "PRESENT" || a.status === "LATE").length;
   const todaysAbsent = todays.filter((a) => a.status === "ABSENT").length;
-  const feesCollectedInr = fees
-    .filter((f) => f.status === "PAID")
-    .reduce((acc, f) => acc + netPayableInr(f), 0);
-  const pendingFeesInr = fees
-    .filter((f) => f.status !== "PAID")
-    .reduce((acc, f) => acc + netPayableInr(f), 0);
+  const feesCollectedInr = fees.reduce((acc, f) => acc + effectivePaidAmountInr(f), 0);
+  const pendingFeesInr = fees.reduce((acc, f) => acc + pendingAmountInr(f), 0);
   const distinctClassSections =
     activeClasses.length > 0
       ? activeClasses.length
@@ -653,3 +763,332 @@ export function buildStudentsCsv(students: Student[]): string {
   );
   return [header, ...rows].join("\n");
 }
+
+// ==================== PHASE 4A MODELS, PERMISSIONS & ANALYTICS ====================
+
+export interface AttendanceSummaryStats {
+  totalDays: number;
+  presentCount: number;
+  absentCount: number;
+  lateCount: number;
+  leaveCount: number;
+  percentage: number;
+}
+
+export interface StudentAttendanceReportRow {
+  studentId: string;
+  studentName: string;
+  admissionNo: string;
+  className: string;
+  section: string;
+  stats: AttendanceSummaryStats;
+}
+
+export interface ClassAttendanceReportRow {
+  className: string;
+  section: string;
+  studentCount: number;
+  stats: AttendanceSummaryStats;
+}
+
+export interface TeacherAttendanceReportRow {
+  teacherId: string;
+  teacherName: string;
+  employeeCode: string;
+  department: string;
+  stats: AttendanceSummaryStats;
+}
+
+export interface StudentFeeSummaryRow {
+  studentId: string;
+  studentName: string;
+  className: string;
+  invoiceCount: number;
+  totalBilledInr: number;
+  totalPaidInr: number;
+  totalPendingInr: number;
+  overdueCount: number;
+}
+
+export interface ClassFeeSummaryRow {
+  className: string;
+  invoiceCount: number;
+  totalBilledInr: number;
+  totalDiscountInr: number;
+  totalLateFeeInr: number;
+  totalPaidInr: number;
+  totalPendingInr: number;
+  overdueCount: number;
+}
+
+const P4_LEADERSHIP: Set<UserRole> = new Set([
+  "SUPER_ADMIN",
+  "SCHOOL_OWNER",
+  "SCHOOL_ADMIN",
+  "PRINCIPAL",
+]);
+
+const P4_FINANCE: Set<UserRole> = new Set([
+  "SUPER_ADMIN",
+  "SCHOOL_OWNER",
+  "SCHOOL_ADMIN",
+  "PRINCIPAL",
+  "ACCOUNTANT",
+]);
+
+export const Phase4Permissions = {
+  canManageAllStudentAttendance: (role: UserRole) => P4_LEADERSHIP.has(role),
+  canMarkStudentAttendance: (role: UserRole) => P4_LEADERSHIP.has(role) || role === "TEACHER",
+  canViewStudentAttendanceReports: (role: UserRole) => P4_LEADERSHIP.has(role) || role === "TEACHER",
+  canManageTeacherAttendance: (role: UserRole) => P4_LEADERSHIP.has(role),
+  canViewOwnTeacherAttendance: (role: UserRole) => P4_LEADERSHIP.has(role) || role === "TEACHER",
+  canManageFees: (role: UserRole) => P4_FINANCE.has(role),
+  canSubmitParentPaymentRef: (role: UserRole) => role === "PARENT",
+
+  filterStudentsForTeacher: (
+    role: UserRole,
+    uid: string,
+    students: Student[],
+    teachers: Teacher[]
+  ): Student[] => {
+    const active = students.filter((s) => !s.archived && s.status === "ACTIVE");
+    if (P4_LEADERSHIP.has(role)) return active;
+    if (role !== "TEACHER") return [];
+    const myTeacher = teachers.find((t) => t.teacherUid === uid);
+    if (!myTeacher) return [];
+    const tokens = (myTeacher.assignedClasses || "")
+      .split(/[,;|]/)
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+    return active.filter((stu) => {
+      const cls = (stu.className || "").trim().toLowerCase();
+      const sec = (stu.section || "").trim().toLowerCase();
+      return tokens.some(
+        (tok) =>
+          tok === `${cls}-${sec}` ||
+          tok === `${cls} ${sec}` ||
+          tok === cls ||
+          (cls.startsWith("class ") && tok === `${cls.replace(/^class\s+/, "")}-${sec}`)
+      );
+    });
+  },
+};
+
+export const Phase4Validator = {
+  deterministicStudentAttendanceId: (
+    studentId: string,
+    academicYearId: string,
+    dateKey: string,
+    session: AttendanceSession
+  ) => {
+    const cleanYear = (academicYearId || "default").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const cleanDate = dateKey.replace(/[^a-zA-Z0-9_-]/g, "_");
+    return `${studentId}_${cleanYear}_${cleanDate}_${session}`;
+  },
+
+  deterministicTeacherAttendanceId: (teacherId: string, academicYearId: string, dateKey: string) => {
+    const cleanYear = (academicYearId || "default").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const cleanDate = dateKey.replace(/[^a-zA-Z0-9_-]/g, "_");
+    return `${teacherId}_${cleanYear}_${cleanDate}`;
+  },
+
+  deterministicFeeInvoiceId: (studentId: string, feeStructureId: string, academicYearId: string) => {
+    const cleanYear = (academicYearId || "default").replace(/[^a-zA-Z0-9_-]/g, "_");
+    return `${studentId}_${feeStructureId}_${cleanYear}`;
+  },
+
+  generateReceiptNumber: (dateKey: string = new Date().toISOString().slice(0, 10)) => {
+    const compact = dateKey.replaceAll("-", "").slice(-6).padStart(6, "0");
+    const suffix = Math.floor(100000 + Math.random() * 900000);
+    return `RCP-${compact}-${suffix}`;
+  },
+
+  validatePaymentAmount: (amountPaidInr: number, remainingBalanceInr: number): string | null => {
+    if (remainingBalanceInr <= 0) return "This invoice is already fully paid.";
+    if (!Number.isFinite(amountPaidInr) || amountPaidInr <= 0) {
+      return "Payment amount must be greater than ₹0.";
+    }
+    if (amountPaidInr > remainingBalanceInr) {
+      return `Payment amount (₹${amountPaidInr}) cannot exceed remaining balance (₹${remainingBalanceInr}).`;
+    }
+    return null;
+  },
+
+  isInvoiceOverdue: (fee: FeeRecord, todayKey: string): boolean => {
+    if (fee.status === "PAID" || pendingAmountInr(fee) <= 0) return false;
+    const due = (fee.dueDate || "").trim();
+    return due.length >= 10 && due < todayKey;
+  },
+};
+
+export const Phase4Analytics = {
+  computeStatsFromStatuses: (statuses: AttendanceStatus[]): AttendanceSummaryStats => {
+    if (statuses.length === 0) {
+      return { totalDays: 0, presentCount: 0, absentCount: 0, lateCount: 0, leaveCount: 0, percentage: 0 };
+    }
+    const presentCount = statuses.filter((s) => s === "PRESENT").length;
+    const absentCount = statuses.filter((s) => s === "ABSENT").length;
+    const lateCount = statuses.filter((s) => s === "LATE").length;
+    const leaveCount = statuses.filter((s) => s === "LEAVE").length;
+    const pct = ((presentCount + lateCount) * 100) / statuses.length;
+    return {
+      totalDays: statuses.length,
+      presentCount,
+      absentCount,
+      lateCount,
+      leaveCount,
+      percentage: Math.round(pct * 10) / 10,
+    };
+  },
+
+  buildStudentAttendanceReport: (
+    students: Student[],
+    records: AttendanceRecord[],
+    monthPrefix?: string
+  ): StudentAttendanceReportRow[] => {
+    const filtered = monthPrefix ? records.filter((r) => r.dateKey.startsWith(monthPrefix)) : records;
+    return students
+      .filter((s) => !s.archived)
+      .map((stu) => {
+        const recs = filtered.filter((r) => r.studentId === stu.id);
+        return {
+          studentId: stu.id,
+          studentName: stu.fullName,
+          admissionNo: stu.admissionNo,
+          className: stu.className,
+          section: stu.section,
+          stats: Phase4Analytics.computeStatsFromStatuses(recs.map((r) => r.status)),
+        };
+      })
+      .sort((a, b) => a.className.localeCompare(b.className) || a.studentName.localeCompare(b.studentName));
+  },
+
+  buildClassAttendanceReport: (
+    records: AttendanceRecord[],
+    monthPrefix?: string
+  ): ClassAttendanceReportRow[] => {
+    const filtered = monthPrefix ? records.filter((r) => r.dateKey.startsWith(monthPrefix)) : records;
+    const map = new Map<string, AttendanceRecord[]>();
+    filtered.forEach((r) => {
+      const k = `${r.className || "Unassigned"}|||${r.section || "A"}`;
+      const arr = map.get(k) || [];
+      arr.push(r);
+      map.set(k, arr);
+    });
+    return Array.from(map.entries())
+      .map(([k, list]) => {
+        const [className, section] = k.split("|||");
+        return {
+          className,
+          section,
+          studentCount: new Set(list.map((i) => i.studentId)).size,
+          stats: Phase4Analytics.computeStatsFromStatuses(list.map((i) => i.status)),
+        };
+      })
+      .sort((a, b) => a.className.localeCompare(b.className) || a.section.localeCompare(b.section));
+  },
+
+  buildTeacherAttendanceReport: (
+    teachers: Teacher[],
+    records: TeacherAttendanceRecord[],
+    monthPrefix?: string
+  ): TeacherAttendanceReportRow[] => {
+    const filtered = monthPrefix ? records.filter((r) => r.dateKey.startsWith(monthPrefix)) : records;
+    return teachers
+      .filter((t) => !t.archived)
+      .map((tch) => {
+        const recs = filtered.filter((r) => r.teacherId === tch.id);
+        return {
+          teacherId: tch.id,
+          teacherName: tch.fullName,
+          employeeCode: tch.employeeCode,
+          department: tch.department,
+          stats: Phase4Analytics.computeStatsFromStatuses(recs.map((r) => r.status)),
+        };
+      })
+      .sort((a, b) => a.teacherName.localeCompare(b.teacherName));
+  },
+
+  buildStudentFeeSummary: (fees: FeeRecord[], todayKey: string): StudentFeeSummaryRow[] => {
+    const map = new Map<string, FeeRecord[]>();
+    fees.forEach((f) => {
+      const arr = map.get(f.studentId) || [];
+      arr.push(f);
+      map.set(f.studentId, arr);
+    });
+    return Array.from(map.entries())
+      .map(([studentId, list]) => ({
+        studentId,
+        studentName: list[0]?.studentName || "Student",
+        className: list[0]?.className || "",
+        invoiceCount: list.length,
+        totalBilledInr: list.reduce((a, f) => a + netPayableInr(f), 0),
+        totalPaidInr: list.reduce((a, f) => a + effectivePaidAmountInr(f), 0),
+        totalPendingInr: list.reduce((a, f) => a + pendingAmountInr(f), 0),
+        overdueCount: list.filter((f) => Phase4Validator.isInvoiceOverdue(f, todayKey)).length,
+      }))
+      .sort((a, b) => b.totalPendingInr - a.totalPendingInr);
+  },
+
+  buildClassFeeSummary: (fees: FeeRecord[], todayKey: string): ClassFeeSummaryRow[] => {
+    const map = new Map<string, FeeRecord[]>();
+    fees.forEach((f) => {
+      const cls = f.className || "Unassigned";
+      const arr = map.get(cls) || [];
+      arr.push(f);
+      map.set(cls, arr);
+    });
+    return Array.from(map.entries())
+      .map(([className, list]) => ({
+        className,
+        invoiceCount: list.length,
+        totalBilledInr: list.reduce((a, f) => a + netPayableInr(f), 0),
+        totalDiscountInr: list.reduce((a, f) => a + (f.discountInr || 0), 0),
+        totalLateFeeInr: list.reduce((a, f) => a + (f.lateFeeInr || 0), 0),
+        totalPaidInr: list.reduce((a, f) => a + effectivePaidAmountInr(f), 0),
+        totalPendingInr: list.reduce((a, f) => a + pendingAmountInr(f), 0),
+        overdueCount: list.filter((f) => Phase4Validator.isInvoiceOverdue(f, todayKey)).length,
+      }))
+      .sort((a, b) => a.className.localeCompare(b.className));
+  },
+
+  buildAttendanceReportCsv: (rows: StudentAttendanceReportRow[]): string => {
+    const header = "AdmissionNo,StudentName,Class,Section,TotalDays,Present,Absent,Late,Leave,Percentage";
+    const lines = rows.map((r) =>
+      [
+        r.admissionNo,
+        r.studentName,
+        r.className,
+        r.section,
+        String(r.stats.totalDays),
+        String(r.stats.presentCount),
+        String(r.stats.absentCount),
+        String(r.stats.lateCount),
+        String(r.stats.leaveCount),
+        `${r.stats.percentage}%`,
+      ]
+        .map((c) => `"${String(c ?? "").replaceAll('"', '""')}"`)
+        .join(",")
+    );
+    return [header, ...lines].join("\n");
+  },
+
+  buildFeeReportCsv: (rows: ClassFeeSummaryRow[]): string => {
+    const header = "Class,Invoices,TotalBilledINR,DiscountsINR,LateFeesINR,CollectedINR,PendingINR,OverdueInvoices";
+    const lines = rows.map((r) =>
+      [
+        r.className,
+        String(r.invoiceCount),
+        String(r.totalBilledInr),
+        String(r.totalDiscountInr),
+        String(r.totalLateFeeInr),
+        String(r.totalPaidInr),
+        String(r.totalPendingInr),
+        String(r.overdueCount),
+      ]
+        .map((c) => `"${String(c ?? "").replaceAll('"', '""')}"`)
+        .join(",")
+    );
+    return [header, ...lines].join("\n");
+  },
+};

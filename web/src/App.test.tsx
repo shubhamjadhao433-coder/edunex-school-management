@@ -12,8 +12,18 @@ import {
   readFirebaseEnv,
 } from "./lib/firebase";
 import {
+  effectivePaidAmountInr,
+  netPayableInr,
+  pendingAmountInr,
+  Phase4Analytics,
+  Phase4Permissions,
+  Phase4Validator,
   type AcademicYear,
+  type AttendanceRecord,
   type ClassSection,
+  type FeePaymentRecord,
+  type FeeRecord,
+  type FeeStructure,
   type School,
   type SchoolClass,
   type StaffMember,
@@ -21,6 +31,7 @@ import {
   type SubjectItem,
   type SubscriptionPlanConfig,
   type Teacher,
+  type TeacherAttendanceRecord,
 } from "./types/edunex";
 
 const sampleSchool: School = {
@@ -380,5 +391,270 @@ describe("EduNexOne Web Application", () => {
 
     fireEvent.click(screen.getByLabelText("Close navigation menu"));
     expect(sidebarMobile).not.toHaveClass("open");
+  });
+
+  it("7. Phase 4A helpers enforce deterministic IDs, partial/overdue math, teacher scoping & CSV exports", () => {
+    expect(
+      Phase4Validator.deterministicStudentAttendanceId("stu_1", "ay_2026", "2026-11-26", "MORNING")
+    ).toBe("stu_1_ay_2026_2026-11-26_MORNING");
+    expect(
+      Phase4Validator.deterministicTeacherAttendanceId("tch_1", "ay_2026", "2026-11-26")
+    ).toBe("tch_1_ay_2026_2026-11-26");
+    expect(
+      Phase4Validator.deterministicFeeInvoiceId("stu_1", "fs_1", "ay_2026")
+    ).toBe("stu_1_fs_1_ay_2026");
+
+    expect(Phase4Validator.validatePaymentAmount(500, 1200)).toBeNull();
+    expect(Phase4Validator.validatePaymentAmount(1500, 1200)).toContain("cannot exceed");
+    expect(Phase4Validator.validatePaymentAmount(0, 1200)).toContain("greater than");
+
+    const partialFee: FeeRecord = {
+      id: "fee_1",
+      schoolId: "school_bvm",
+      schoolOwnerId: "owner_1",
+      studentId: "stu_1",
+      studentName: "Aarav Deshmukh",
+      className: "Class 8",
+      section: "A",
+      title: "Term 2 Tuition",
+      amountInr: 10000,
+      discountInr: 1000,
+      lateFeeInr: 500,
+      paidAmountInr: 4000,
+      dueDate: "2026-11-01",
+      status: "PARTIAL",
+    };
+    expect(netPayableInr(partialFee)).toBe(9500);
+    expect(effectivePaidAmountInr(partialFee)).toBe(4000);
+    expect(pendingAmountInr(partialFee)).toBe(5500);
+    expect(Phase4Validator.isInvoiceOverdue(partialFee, "2026-11-26")).toBe(true);
+
+    const legacyPaidFee: FeeRecord = { ...partialFee, id: "fee_2", paidAmountInr: 0, status: "PAID" };
+    expect(effectivePaidAmountInr(legacyPaidFee)).toBe(9500);
+    expect(pendingAmountInr(legacyPaidFee)).toBe(0);
+
+    const stats = Phase4Analytics.computeStatsFromStatuses(["PRESENT", "LATE", "ABSENT", "LEAVE"]);
+    expect(stats.percentage).toBe(50);
+    expect(stats.leaveCount).toBe(1);
+
+    const scopedTeachers = Phase4Permissions.filterStudentsForTeacher(
+      "TEACHER",
+      "teacher_1",
+      sampleStudents,
+      [{ ...sampleTeachers[0], teacherUid: "teacher_1", assignedClasses: "Class 8-A" }]
+    );
+    expect(scopedTeachers).toHaveLength(1);
+    const otherClassTeachers = Phase4Permissions.filterStudentsForTeacher(
+      "TEACHER",
+      "teacher_1",
+      sampleStudents,
+      [{ ...sampleTeachers[0], teacherUid: "teacher_1", assignedClasses: "Class 10-B" }]
+    );
+    expect(otherClassTeachers).toHaveLength(0);
+
+    const attCsv = Phase4Analytics.buildAttendanceReportCsv(
+      Phase4Analytics.buildStudentAttendanceReport(sampleStudents, [
+        {
+          id: "att_1",
+          schoolId: "school_bvm",
+          studentId: "stu_1",
+          studentName: "Aarav Deshmukh",
+          className: "Class 8",
+          section: "A",
+          dateKey: "2026-11-26",
+          session: "DAILY",
+          status: "PRESENT",
+          markedByName: "Kavita",
+        },
+      ])
+    );
+    expect(attCsv).toContain("AdmissionNo,StudentName");
+    expect(attCsv).toContain("Aarav Deshmukh");
+  });
+
+  it("8. Phase 4A Attendance & Fees UI renders role-scoped workflows, receipts modal, and RBAC blocks", () => {
+    const sampleAttendance: AttendanceRecord[] = [
+      {
+        id: "stu_1_ay_2026_27_2026-11-26_DAILY",
+        schoolId: "school_bvm",
+        studentId: "stu_1",
+        studentName: "Aarav Deshmukh",
+        className: "Class 8",
+        section: "A",
+        academicYearId: "ay_2026_27",
+        dateKey: "2026-11-26",
+        session: "DAILY",
+        status: "PRESENT",
+        markedByName: "Kavita Joshi",
+      },
+    ];
+    const sampleTeacherAtt: TeacherAttendanceRecord[] = [
+      {
+        id: "tch_1_ay_2026_27_2026-11-26",
+        schoolId: "school_bvm",
+        schoolOwnerId: "owner_1",
+        teacherId: "tch_1",
+        teacherUid: "teacher_1",
+        teacherName: "Kavita Joshi",
+        employeeCode: "TCH-101",
+        department: "Science & Math",
+        academicYearId: "ay_2026_27",
+        academicYear: "2026-27",
+        dateKey: "2026-11-26",
+        status: "PRESENT",
+        checkInTime: "08:25",
+        markedByUid: "owner_1",
+        markedByName: "Dr. Owner",
+      },
+    ];
+    const sampleStructures: FeeStructure[] = [
+      {
+        id: "fs_1",
+        schoolId: "school_bvm",
+        schoolOwnerId: "owner_1",
+        academicYearId: "ay_2026_27",
+        academicYear: "2026-27",
+        name: "Term 2 Tuition",
+        category: "TUITION",
+        amountInr: 12000,
+        frequency: "TERM",
+        applicableClassId: "cls_8",
+        applicableClassName: "Class 8",
+        dueDate: "2026-12-05",
+        active: true,
+        createdByUid: "owner_1",
+        createdByName: "Dr. Owner",
+      },
+    ];
+    const sampleFees: FeeRecord[] = [
+      {
+        id: "fee_1",
+        schoolId: "school_bvm",
+        schoolOwnerId: "owner_1",
+        studentId: "stu_1",
+        studentName: "Aarav Deshmukh",
+        className: "Class 8",
+        section: "A",
+        category: "TUITION",
+        title: "Term 2 Tuition",
+        amountInr: 12000,
+        discountInr: 0,
+        lateFeeInr: 0,
+        paidAmountInr: 5000,
+        dueDate: "2026-12-05",
+        status: "PARTIAL",
+        receiptNumber: "RCP-261126-100001",
+      },
+    ];
+    const samplePayments: FeePaymentRecord[] = [
+      {
+        id: "pay_1",
+        schoolId: "school_bvm",
+        schoolOwnerId: "owner_1",
+        feeId: "fee_1",
+        feeTitle: "Term 2 Tuition",
+        category: "TUITION",
+        studentId: "stu_1",
+        studentName: "Aarav Deshmukh",
+        admissionNo: "ADM-2401",
+        className: "Class 8",
+        section: "A",
+        academicYearId: "ay_2026_27",
+        academicYear: "2026-27",
+        receiptNumber: "RCP-261126-100001",
+        totalInvoiceAmountInr: 12000,
+        amountPaidInr: 5000,
+        remainingBalanceInr: 7000,
+        paymentDate: "2026-11-26",
+        paymentMethod: "UPI",
+        recordedByUid: "acc_1",
+        recordedByName: "Suresh Kulkarni",
+        schoolName: "Bharat Vidya Mandir",
+      },
+    ];
+
+    // 1. School Owner Attendance page shows Student Attendance, Reports, Teacher Attendance
+    const { unmount: unmountAtt } = render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard/attendance",
+          activeRole: "SCHOOL_OWNER",
+          attendance: sampleAttendance,
+          teacherAttendance: sampleTeacherAtt,
+        })}
+      />
+    );
+    expect(screen.getByRole("tab", { name: /Student Attendance/i })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /Teacher Attendance/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: /Teacher Attendance/i }));
+    expect(screen.getByText(/Daily Teacher Attendance Register/i)).toBeInTheDocument();
+    unmountAtt();
+
+    // 2. Teacher sees read-only Teacher Attendance & is blocked from Fees page
+    const { unmount: unmountTeacherAtt } = render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard/attendance",
+          userUid: "teacher_1",
+          activeRole: "TEACHER",
+          teachers: [{ ...sampleTeachers[0], teacherUid: "teacher_1" }],
+          attendance: sampleAttendance,
+          teacherAttendance: sampleTeacherAtt,
+        })}
+      />
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /Teacher Attendance/i }));
+    expect(screen.getByText(/My Teacher Attendance \(Read-Only\)/i)).toBeInTheDocument();
+    unmountTeacherAtt();
+
+    const { unmount: unmountTeacherFees } = render(
+      <App testOverrides={buildSeed({ initialRoute: "/dashboard/fees", activeRole: "TEACHER" })} />
+    );
+    expect(screen.getByText(/Access restricted: Fees & Financial Ledger/i)).toBeInTheDocument();
+    unmountTeacherFees();
+
+    // 3. Accountant Fees page displays Invoices, Structures, Receipts + Receipt modal
+    const { unmount: unmountAccFees } = render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard/fees",
+          activeRole: "ACCOUNTANT",
+          feeStructures: sampleStructures,
+          fees: sampleFees,
+          feePayments: samplePayments,
+        })}
+      />
+    );
+    expect(screen.getByText(/Fee Ledger/i)).toBeInTheDocument();
+    expect(screen.getByText("Term 2 Tuition")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Receipt/i }));
+    expect(screen.getByRole("dialog", { name: /Official Fee Payment Receipt/i })).toBeInTheDocument();
+    expect(screen.getAllByText("RCP-261126-100001").length).toBeGreaterThanOrEqual(1);
+    unmountAccFees();
+
+    // 4. Parent views read-only Attendance & Parent Fee Portal
+    const { unmount: unmountParentAtt } = render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard/attendance",
+          activeRole: "PARENT",
+          attendance: sampleAttendance,
+        })}
+      />
+    );
+    expect(screen.getByText(/Linked Child Attendance \(Read-Only\)/i)).toBeInTheDocument();
+    unmountParentAtt();
+
+    render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard/fees",
+          activeRole: "PARENT",
+          fees: sampleFees,
+          feePayments: samplePayments,
+        })}
+      />
+    );
+    expect(screen.getByText(/Parent Fee Ledger & Payment Receipts/i)).toBeInTheDocument();
   });
 });

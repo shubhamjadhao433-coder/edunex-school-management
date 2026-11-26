@@ -17,6 +17,7 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import com.example.data.model.AttendanceRecord
+import com.example.data.model.FeePaymentRecord
 import com.example.data.model.FeeRecord
 import com.example.data.model.ParentStudentLink
 import com.example.data.model.School
@@ -346,5 +347,196 @@ object PdfExportHelper {
         context.contentResolver.openOutputStream(uri)?.use { out ->
             out.write(csvContent.toByteArray(Charsets.UTF_8))
         } ?: error("Unable to open output stream")
+    }
+
+    fun buildFeeReceiptPdfDocument(
+        school: School,
+        payment: FeePaymentRecord
+    ): PdfDocument {
+        val doc = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(595, 842, 1).create()
+        val page = doc.startPage(pageInfo)
+        val canvas: Canvas = page.canvas
+
+        val headerBg = Paint().apply { color = Color.parseColor("#1E4D8C") }
+        val borderPaint = Paint().apply {
+            color = Color.parseColor("#D1D5DB")
+            style = Paint.Style.STROKE
+            strokeWidth = 1.5f
+            isAntiAlias = true
+        }
+        val boxBg = Paint().apply { color = Color.parseColor("#F8FAFC") }
+        val paidBoxBg = Paint().apply { color = Color.parseColor("#ECFDF5") }
+        val whiteBold = Paint().apply {
+            color = Color.WHITE
+            textSize = 18f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isAntiAlias = true
+        }
+        val whiteSub = Paint().apply {
+            color = Color.parseColor("#DBEAFE")
+            textSize = 11f
+            isAntiAlias = true
+        }
+        val sectionPaint = Paint().apply {
+            color = Color.parseColor("#1E4D8C")
+            textSize = 13f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isAntiAlias = true
+        }
+        val labelPaint = Paint().apply {
+            color = Color.parseColor("#6B7280")
+            textSize = 11f
+            isAntiAlias = true
+        }
+        val valuePaint = Paint().apply {
+            color = Color.parseColor("#111827")
+            textSize = 12f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isAntiAlias = true
+        }
+        val amountPaint = Paint().apply {
+            color = Color.parseColor("#047857")
+            textSize = 20f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isAntiAlias = true
+        }
+
+        // Header banner
+        canvas.drawRect(32f, 32f, 563f, 128f, headerBg)
+        canvas.drawText(school.schoolName.ifBlank { payment.schoolName }.take(44), 48f, 66f, whiteBold)
+        val addrLine = listOf(school.address, school.district, school.state, school.pinCode)
+            .filter { it.isNotBlank() }
+            .joinToString(", ")
+            .ifBlank { "School Code: ${school.joinCode}" }
+        canvas.drawText(addrLine.take(78), 48f, 88f, whiteSub)
+        val contactLine = "Phone: ${school.contactPhone.ifBlank { "-" }}  |  Email: ${school.contactEmail.ifBlank { "-" }}  |  Code: ${school.joinCode}"
+        canvas.drawText(contactLine.take(78), 48f, 108f, whiteSub)
+
+        // Title + Receipt Metadata
+        canvas.drawText("OFFICIAL FEE PAYMENT RECEIPT", 40f, 162f, sectionPaint)
+        canvas.drawRoundRect(RectF(32f, 174f, 563f, 250f), 8f, 8f, boxBg)
+        canvas.drawRoundRect(RectF(32f, 174f, 563f, 250f), 8f, 8f, borderPaint)
+        canvas.drawText("Receipt Number", 48f, 198f, labelPaint)
+        canvas.drawText(payment.receiptNumber, 48f, 216f, valuePaint)
+        canvas.drawText("Payment Date", 230f, 198f, labelPaint)
+        canvas.drawText(payment.paymentDate, 230f, 216f, valuePaint)
+        canvas.drawText("Payment Method", 390f, 198f, labelPaint)
+        val methodLabel = payment.customMethodName?.takeIf { it.isNotBlank() } ?: payment.paymentMethod
+        canvas.drawText(methodLabel.take(24), 390f, 216f, valuePaint)
+        if (!payment.referenceNumber.isNullOrBlank()) {
+            canvas.drawText("Ref / UTR: ${payment.referenceNumber.take(36)}", 48f, 238f, labelPaint)
+        }
+        canvas.drawText("Collected By: ${payment.recordedByName.take(28)}", 350f, 238f, labelPaint)
+
+        // Student Details
+        canvas.drawText("STUDENT & ACADEMIC DETAILS", 40f, 282f, sectionPaint)
+        canvas.drawRoundRect(RectF(32f, 294f, 563f, 376f), 8f, 8f, borderPaint)
+        canvas.drawText("Student Name", 48f, 318f, labelPaint)
+        canvas.drawText(payment.studentName.take(34), 48f, 336f, valuePaint)
+        canvas.drawText("Admission No", 300f, 318f, labelPaint)
+        canvas.drawText(payment.admissionNo.ifBlank { "-" }, 300f, 336f, valuePaint)
+        canvas.drawText("Class & Section", 48f, 356f, labelPaint)
+        val clsSec = if (payment.section.isNotBlank() && !payment.className.contains("-${payment.section}")) {
+            "${payment.className}-${payment.section}"
+        } else {
+            payment.className
+        }
+        canvas.drawText(clsSec, 48f, 370f, valuePaint)
+        canvas.drawText("Academic Year", 300f, 356f, labelPaint)
+        canvas.drawText(payment.academicYear.ifBlank { school.academicYear }, 300f, 370f, valuePaint)
+
+        // Fee Breakdown
+        canvas.drawText("FEE & PAYMENT SUMMARY", 40f, 410f, sectionPaint)
+        canvas.drawRoundRect(RectF(32f, 422f, 563f, 564f), 8f, 8f, borderPaint)
+        canvas.drawText("Fee Description", 48f, 446f, labelPaint)
+        canvas.drawText("${payment.feeTitle.take(40)} (${payment.category})", 48f, 466f, valuePaint)
+        canvas.drawLine(48f, 480f, 547f, 480f, borderPaint)
+        canvas.drawText("Total Net Invoice Amount", 48f, 504f, labelPaint)
+        canvas.drawText("INR ${payment.totalInvoiceAmountInr}", 420f, 504f, valuePaint)
+        canvas.drawText("Remaining Balance After Payment", 48f, 530f, labelPaint)
+        canvas.drawText("INR ${payment.remainingBalanceInr}", 420f, 530f, valuePaint)
+        if (!payment.remarks.isNullOrBlank()) {
+            canvas.drawText("Remarks: ${payment.remarks.take(66)}", 48f, 554f, labelPaint)
+        }
+
+        // Amount Paid Highlight Box
+        canvas.drawRoundRect(RectF(32f, 584f, 563f, 654f), 10f, 10f, paidBoxBg)
+        canvas.drawRoundRect(RectF(32f, 584f, 563f, 654f), 10f, 10f, borderPaint)
+        canvas.drawText("AMOUNT RECEIVED", 48f, 612f, sectionPaint)
+        canvas.drawText("INR ${payment.amountPaidInr}", 48f, 640f, amountPaint)
+        val statusText = if (payment.remainingBalanceInr == 0L) "FULLY PAID" else "PARTIAL PAYMENT RECORDED"
+        canvas.drawText(statusText, 350f, 626f, valuePaint)
+
+        // Footer
+        canvas.drawText("Authorized Signatory (${school.principalName.ifBlank { "Accounts Office" }})", 40f, 756f, labelPaint)
+        canvas.drawText("Computer-generated official receipt issued via EduNexOne School Management.", 40f, 788f, labelPaint)
+
+        doc.finishPage(page)
+        return doc
+    }
+
+    fun writeFeeReceiptPdfToUri(
+        context: Context,
+        uri: Uri,
+        school: School,
+        payment: FeePaymentRecord
+    ): Result<Unit> = runCatching {
+        val doc = buildFeeReceiptPdfDocument(school, payment)
+        try {
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                doc.writeTo(out)
+            } ?: error("Unable to open output stream")
+        } finally {
+            doc.close()
+        }
+    }
+
+    fun printFeeReceiptPdf(
+        context: Context,
+        jobName: String,
+        school: School,
+        payment: FeePaymentRecord
+    ) {
+        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
+        val adapter = object : PrintDocumentAdapter() {
+            override fun onLayout(
+                oldAttributes: PrintAttributes?,
+                newAttributes: PrintAttributes,
+                cancellationSignal: CancellationSignal?,
+                callback: LayoutResultCallback,
+                extras: Bundle?
+            ) {
+                if (cancellationSignal?.isCanceled == true) {
+                    callback.onLayoutCancelled()
+                    return
+                }
+                val info = PrintDocumentInfo.Builder("$jobName.pdf")
+                    .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                    .setPageCount(1)
+                    .build()
+                callback.onLayoutFinished(info, true)
+            }
+
+            override fun onWrite(
+                pages: Array<out PageRange>?,
+                destination: ParcelFileDescriptor,
+                cancellationSignal: CancellationSignal?,
+                callback: WriteResultCallback
+            ) {
+                val doc = buildFeeReceiptPdfDocument(school, payment)
+                try {
+                    FileOutputStream(destination.fileDescriptor).use { out ->
+                        doc.writeTo(out)
+                    }
+                    callback.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
+                } catch (e: Exception) {
+                    callback.onWriteFailed(e.message)
+                } finally {
+                    doc.close()
+                }
+            }
+        }
+        printManager.print(jobName, adapter, PrintAttributes.Builder().build())
     }
 }

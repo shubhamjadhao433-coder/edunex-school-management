@@ -17,6 +17,15 @@
         },
         "language": { "type": "string", "enum": ["en", "hi"] },
         "darkMode": { "type": "boolean" },
+        "notificationPrefs": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "attendanceAlerts": { "type": "boolean" },
+            "feeAlerts": { "type": "boolean" },
+            "announcements": { "type": "boolean" }
+          }
+        },
         "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
       },
@@ -145,7 +154,9 @@
         "parentPhone": { "type": "string" },
         "parentEmail": { "type": "string" },
         "parentUid": { "type": "string" },
-        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
+        "parentUids": { "type": "array" },
+        "studentUid": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "ARCHIVED", "TRANSFERRED"] },
         "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
       },
@@ -182,7 +193,7 @@
     },
     "AttendanceRecord": {
       "title": "AttendanceRecord",
-      "description": "Daily student attendance entry isolated inside a school tenant.",
+      "description": "Student attendance entry isolated inside a school tenant supporting academic year and session.",
       "type": "object",
       "properties": {
         "schoolId": { "type": "string" },
@@ -190,12 +201,22 @@
         "accessibleUids": { "type": "array" },
         "studentId": { "type": "string" },
         "studentName": { "type": "string" },
+        "classId": { "type": "string" },
         "className": { "type": "string" },
+        "sectionId": { "type": "string" },
         "section": { "type": "string" },
+        "academicYearId": { "type": "string" },
+        "academicYear": { "type": "string" },
         "dateKey": { "type": "string" },
-        "status": { "type": "string", "enum": ["PRESENT", "ABSENT", "LATE"] },
+        "session": { "type": "string", "enum": ["DAILY", "MORNING", "AFTERNOON"] },
+        "status": { "type": "string", "enum": ["PRESENT", "ABSENT", "LATE", "LEAVE"] },
+        "remarks": { "type": "string" },
+        "markedByUid": { "type": "string" },
         "markedByName": { "type": "string" },
+        "markedByRole": { "type": "string" },
+        "studentUid": { "type": "string" },
         "parentUid": { "type": "string" },
+        "parentUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
       },
@@ -207,7 +228,7 @@
     },
     "FeeRecord": {
       "title": "FeeRecord",
-      "description": "Student fee invoice, discount/late fee breakdown, payment verification status, and receipt.",
+      "description": "Student fee invoice supporting partial payments, discounts, late fees, verification, and receipts.",
       "type": "object",
       "properties": {
         "schoolId": { "type": "string" },
@@ -215,17 +236,29 @@
         "accessibleUids": { "type": "array" },
         "studentId": { "type": "string" },
         "studentName": { "type": "string" },
+        "classId": { "type": "string" },
         "className": { "type": "string" },
+        "section": { "type": "string" },
+        "sectionId": { "type": "string" },
+        "academicYearId": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "feeStructureId": { "type": "string" },
+        "category": { "type": "string" },
+        "customCategory": { "type": "string" },
         "title": { "type": "string" },
         "amountInr": { "type": "integer" },
         "discountInr": { "type": "integer" },
         "lateFeeInr": { "type": "integer" },
+        "paidAmountInr": { "type": "integer" },
         "dueDate": { "type": "string" },
-        "status": { "type": "string", "enum": ["PENDING", "AWAITING_VERIFICATION", "PAID"] },
+        "lastPaymentDate": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "PARTIAL", "AWAITING_VERIFICATION", "PAID"] },
         "receiptNumber": { "type": "string" },
         "paymentMethod": { "type": "string" },
         "paymentReference": { "type": "string" },
+        "studentUid": { "type": "string" },
         "parentUid": { "type": "string" },
+        "parentUids": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
       },
@@ -235,9 +268,111 @@
         "dueDate", "status", "createdAt", "updatedAt"
       ]
     },
+    "TeacherAttendanceRecord": {
+      "title": "TeacherAttendanceRecord",
+      "description": "Daily teacher attendance record managed exclusively by authorized school administrators.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "teacherId": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "employeeCode": { "type": "string" },
+        "department": { "type": "string" },
+        "academicYearId": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "status": { "type": "string", "enum": ["PRESENT", "ABSENT", "LATE", "LEAVE"] },
+        "checkInTime": { "type": "string" },
+        "remarks": { "type": "string" },
+        "markedByUid": { "type": "string" },
+        "markedByName": { "type": "string" },
+        "correctedByUid": { "type": "string" },
+        "correctedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "schoolId", "schoolOwnerId", "teacherId", "teacherName",
+        "dateKey", "status", "markedByUid", "markedByName", "createdAt", "updatedAt"
+      ]
+    },
+    "FeeStructure": {
+      "title": "FeeStructure",
+      "description": "School fee structure template scoped by academic year and class.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "academicYearId": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["TUITION", "ADMISSION", "EXAMINATION", "TRANSPORT", "LIBRARY", "LAB", "OTHER"] },
+        "customCategoryName": { "type": "string" },
+        "amountInr": { "type": "integer" },
+        "frequency": { "type": "string", "enum": ["ONE_TIME", "MONTHLY", "QUARTERLY", "TERM", "ANNUAL"] },
+        "applicableClassId": { "type": "string" },
+        "applicableClassName": { "type": "string" },
+        "dueDate": { "type": "string" },
+        "description": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "schoolId", "schoolOwnerId", "academicYearId", "academicYear", "name",
+        "category", "amountInr", "frequency", "applicableClassId", "applicableClassName",
+        "active", "createdByUid", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "FeePaymentRecord": {
+      "title": "FeePaymentRecord",
+      "description": "Immutable payment and official receipt ledger record linked to a student fee invoice.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "feeId": { "type": "string" },
+        "feeTitle": { "type": "string" },
+        "category": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "admissionNo": { "type": "string" },
+        "className": { "type": "string" },
+        "section": { "type": "string" },
+        "academicYearId": { "type": "string" },
+        "academicYear": { "type": "string" },
+        "receiptNumber": { "type": "string" },
+        "totalInvoiceAmountInr": { "type": "integer" },
+        "amountPaidInr": { "type": "integer" },
+        "remainingBalanceInr": { "type": "integer" },
+        "paymentDate": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "BANK_TRANSFER", "UPI", "CHEQUE", "OTHER"] },
+        "customMethodName": { "type": "string" },
+        "referenceNumber": { "type": "string" },
+        "remarks": { "type": "string" },
+        "recordedByUid": { "type": "string" },
+        "recordedByName": { "type": "string" },
+        "schoolName": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "parentUid": { "type": "string" },
+        "parentUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "schoolId", "schoolOwnerId", "accessibleUids", "feeId", "feeTitle",
+        "studentId", "studentName", "className", "receiptNumber",
+        "totalInvoiceAmountInr", "amountPaidInr", "remainingBalanceInr",
+        "paymentDate", "paymentMethod", "recordedByUid", "recordedByName", "schoolName", "createdAt"
+      ]
+    },
     "SchoolNotification": {
       "title": "SchoolNotification",
-      "description": "School-wide or role-targeted notice/announcement.",
+      "description": "School-wide or targeted notification with read tracking and deduplication.",
       "type": "object",
       "properties": {
         "schoolId": { "type": "string" },
@@ -248,6 +383,11 @@
         "category": { "type": "string", "enum": ["ANNOUNCEMENT", "FEE_ALERT", "ATTENDANCE", "VERIFICATION"] },
         "targetRole": { "type": "string", "enum": ["ALL", "TEACHER", "PARENT", "STUDENT", "ACCOUNTANT"] },
         "senderName": { "type": "string" },
+        "targetUids": { "type": "array" },
+        "studentId": { "type": "string" },
+        "dedupKey": { "type": "string" },
+        "readByUids": { "type": "array" },
+        "deepLinkSection": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "FieldValue.serverTimestamp()" }
       },
@@ -579,11 +719,23 @@
     },
     "/schools/{schoolId}/attendance/{recordId}": {
       "schema": { "$ref": "#/entities/AttendanceRecord" },
-      "description": "Daily attendance records isolated to a school tenant."
+      "description": "Student attendance records isolated to a school tenant."
+    },
+    "/schools/{schoolId}/teacher_attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/TeacherAttendanceRecord" },
+      "description": "Daily teacher attendance records managed exclusively by school admins."
+    },
+    "/schools/{schoolId}/fee_structures/{structureId}": {
+      "schema": { "$ref": "#/entities/FeeStructure" },
+      "description": "School fee structure templates managed by authorized finance/leadership roles."
     },
     "/schools/{schoolId}/fees/{feeId}": {
       "schema": { "$ref": "#/entities/FeeRecord" },
-      "description": "Fee invoices and payment verification records isolated to a school tenant."
+      "description": "Fee invoices, partial/full payment status, and verification records isolated to a school tenant."
+    },
+    "/schools/{schoolId}/fee_payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/FeePaymentRecord" },
+      "description": "Immutable payment transactions and printable receipt records."
     },
     "/schools/{schoolId}/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/SchoolNotification" },

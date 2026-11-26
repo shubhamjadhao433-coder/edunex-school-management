@@ -117,7 +117,14 @@ enum class MembershipStatus {
 }
 
 enum class AttendanceStatus {
-    PRESENT, ABSENT, LATE;
+    PRESENT, ABSENT, LATE, LEAVE;
+
+    fun label(isHindi: Boolean): String = when (this) {
+        PRESENT -> if (isHindi) "उपस्थित" else "Present"
+        ABSENT -> if (isHindi) "अनुपस्थित" else "Absent"
+        LATE -> if (isHindi) "देरी से" else "Late"
+        LEAVE -> if (isHindi) "अवकाश" else "Leave"
+    }
 
     companion object {
         fun fromRaw(raw: String?): AttendanceStatus =
@@ -126,7 +133,14 @@ enum class AttendanceStatus {
 }
 
 enum class FeeStatus {
-    PENDING, AWAITING_VERIFICATION, PAID;
+    PENDING, PARTIAL, AWAITING_VERIFICATION, PAID;
+
+    fun label(isHindi: Boolean): String = when (this) {
+        PENDING -> if (isHindi) "बकाया" else "Pending"
+        PARTIAL -> if (isHindi) "आंशिक भुगतान" else "Partial"
+        AWAITING_VERIFICATION -> if (isHindi) "सत्यापन प्रतीक्षित" else "Awaiting Verification"
+        PAID -> if (isHindi) "भुगतान हो गया" else "Paid"
+    }
 
     companion object {
         fun fromRaw(raw: String?): FeeStatus =
@@ -381,12 +395,21 @@ data class AttendanceRecord(
     val accessibleUids: List<String> = emptyList(),
     val studentId: String = "",
     val studentName: String = "",
+    val classId: String = "",
     val className: String = "",
+    val sectionId: String = "",
     val section: String = "A",
+    val academicYearId: String = "",
+    val academicYear: String = "",
     val dateKey: String = "",
+    val session: String = "DAILY",
     val status: String = AttendanceStatus.PRESENT.name,
+    val remarks: String? = null,
+    val markedByUid: String? = null,
     val markedByName: String = "",
+    val markedByRole: String? = null,
     val parentUid: String? = null,
+    val parentUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -400,22 +423,40 @@ data class FeeRecord(
     val accessibleUids: List<String> = emptyList(),
     val studentId: String = "",
     val studentName: String = "",
+    val classId: String = "",
     val className: String = "",
+    val section: String = "",
+    val sectionId: String = "",
+    val academicYearId: String = "",
+    val academicYear: String = "",
+    val feeStructureId: String? = null,
+    val category: String = "TUITION",
+    val customCategory: String? = null,
     val title: String = "",
     val amountInr: Long = 0L,
     val discountInr: Long = 0L,
     val lateFeeInr: Long = 0L,
+    val paidAmountInr: Long = 0L,
     val dueDate: String = "",
+    val lastPaymentDate: String? = null,
     val status: String = FeeStatus.PENDING.name,
     val receiptNumber: String? = null,
     val paymentMethod: String? = null,
     val paymentReference: String? = null,
     val parentUid: String? = null,
+    val parentUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val netPayableInr: Long
         get() = (amountInr - discountInr + lateFeeInr).coerceAtLeast(0L)
+
+    val effectivePaidAmountInr: Long
+        get() = if (status == FeeStatus.PAID.name && paidAmountInr <= 0L) netPayableInr
+        else paidAmountInr.coerceIn(0L, netPayableInr)
+
+    val pendingAmountInr: Long
+        get() = (netPayableInr - effectivePaidAmountInr).coerceAtLeast(0L)
 }
 
 @Keep
@@ -521,7 +562,7 @@ object Phase2Analytics {
         val trialSubs = schools.count { it.subscriptionStatus == SubscriptionStatus.TRIAL.name }
         val mrr = schools.filter { it.subscriptionStatus == SubscriptionStatus.ACTIVE.name }
             .sumOf { it.monthlyPriceInr }
-        val totalPayments = fees.filter { it.status == FeeStatus.PAID.name }.sumOf { it.netPayableInr } + mrr
+        val totalPayments = fees.sumOf { it.effectivePaidAmountInr } + mrr
         return SuperAdminKpis(
             totalSchools = schools.size,
             pendingApplications = pendingApps,
@@ -567,8 +608,8 @@ object Phase2Analytics {
             it.status == AttendanceStatus.PRESENT.name || it.status == AttendanceStatus.LATE.name
         }
         val absent = todaysAttendance.count { it.status == AttendanceStatus.ABSENT.name }
-        val collected = fees.filter { it.status == FeeStatus.PAID.name }.sumOf { it.netPayableInr }
-        val pending = fees.filter { it.status != FeeStatus.PAID.name }.sumOf { it.netPayableInr }
+        val collected = fees.sumOf { it.effectivePaidAmountInr }
+        val pending = fees.sumOf { it.pendingAmountInr }
         return SchoolAdminKpis(
             totalStudents = students.size,
             totalTeachers = teachers.size,

@@ -184,7 +184,25 @@ data class AppStrings(
     val enterWorkspaceBtn: String,
     val switchSchoolBtn: String,
     val authGoogleProviderNote: String,
-    val memberCredentialBadge: String
+    val memberCredentialBadge: String,
+    val leave: String,
+    val partial: String,
+    val overdue: String,
+    val studentAttendanceTab: String,
+    val teacherAttendanceTab: String,
+    val attendanceReportsTab: String,
+    val feeInvoicesTab: String,
+    val feeStructuresTab: String,
+    val paymentHistoryTab: String,
+    val feeReportsTab: String,
+    val saveAttendanceBatchBtn: String,
+    val markAllPresentBtn: String,
+    val recordPaymentBtn: String,
+    val createStructureBtn: String,
+    val assignFeesBtn: String,
+    val printReceiptBtn: String,
+    val downloadPdfBtn: String,
+    val exportCsvBtn: String
 )
 
 val EnglishStrings = AppStrings(
@@ -359,7 +377,25 @@ val EnglishStrings = AppStrings(
     enterWorkspaceBtn = "Enter Campus",
     switchSchoolBtn = "Switch School",
     authGoogleProviderNote = "Secured by Firebase Auth (Google Sign-In) with school-level tenant isolation.",
-    memberCredentialBadge = "ID"
+    memberCredentialBadge = "ID",
+    leave = "Leave",
+    partial = "Partial",
+    overdue = "Overdue",
+    studentAttendanceTab = "Student Attendance",
+    teacherAttendanceTab = "Teacher Attendance",
+    attendanceReportsTab = "Reports",
+    feeInvoicesTab = "Fee Invoices",
+    feeStructuresTab = "Fee Structures",
+    paymentHistoryTab = "Receipts",
+    feeReportsTab = "Fee Reports",
+    saveAttendanceBatchBtn = "Save Batch Attendance",
+    markAllPresentBtn = "Mark All Present",
+    recordPaymentBtn = "Record Payment",
+    createStructureBtn = "New Fee Structure",
+    assignFeesBtn = "Assign Fees",
+    printReceiptBtn = "Print Receipt",
+    downloadPdfBtn = "Download PDF",
+    exportCsvBtn = "Export CSV"
 )
 
 val HindiStrings = AppStrings(
@@ -534,7 +570,25 @@ val HindiStrings = AppStrings(
     enterWorkspaceBtn = "स्कूल खोलें",
     switchSchoolBtn = "स्कूल बदलें",
     authGoogleProviderNote = "Firebase Auth (Google साइन-इन) और स्कूल-स्तरीय डेटा सुरक्षा द्वारा सुरक्षित।",
-    memberCredentialBadge = "आईडी"
+    memberCredentialBadge = "आईडी",
+    leave = "अवकाश",
+    partial = "आंशिक",
+    overdue = "अतिदेय",
+    studentAttendanceTab = "छात्र उपस्थिति",
+    teacherAttendanceTab = "शिक्षक उपस्थिति",
+    attendanceReportsTab = "रिपोर्ट्स",
+    feeInvoicesTab = "फीस चालान",
+    feeStructuresTab = "फीस संरचना",
+    paymentHistoryTab = "रसीदें",
+    feeReportsTab = "फीस रिपोर्ट",
+    saveAttendanceBatchBtn = "उपस्थिति बैच सहेजें",
+    markAllPresentBtn = "सभी उपस्थित चुनें",
+    recordPaymentBtn = "भुगतान दर्ज करें",
+    createStructureBtn = "नई फीस संरचना",
+    assignFeesBtn = "फीस आवंटित करें",
+    printReceiptBtn = "रसीद प्रिंट करें",
+    downloadPdfBtn = "PDF डाउनलोड",
+    exportCsvBtn = "CSV निर्यात"
 )
 
 val LocalAppStrings = compositionLocalOf { EnglishStrings }

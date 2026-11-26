@@ -2,8 +2,11 @@ import React, { useMemo, useState } from "react";
 import { Archive, ArrowLeft, ArrowRightLeft, FilePlus2, Printer, RotateCcw, ShieldAlert } from "lucide-react";
 import { t, type AppLang } from "../i18n/strings";
 import {
+  effectivePaidAmountInr,
   netPayableInr,
+  pendingAmountInr,
   Phase3Permissions,
+  Phase4Validator,
   type AttendanceRecord,
   type ClassSection,
   type FeeRecord,
@@ -249,8 +252,10 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
             </span>
           </div>
           <div className="kpi-card">
-            <span className="kpi-label">Fee Invoices</span>
-            <span className="kpi-value">{stuFees.length}</span>
+            <span className="kpi-label">Pending Fees</span>
+            <span className="kpi-value">
+              ₹{stuFees.reduce((a, f) => a + pendingAmountInr(f), 0).toLocaleString("en-IN")}
+            </span>
           </div>
           <div className="kpi-card">
             <span className="kpi-label">Linked Guardians</span>
@@ -417,7 +422,9 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
               <thead>
                 <tr>
                   <th>Date</th>
+                  <th>Session</th>
                   <th>Status</th>
+                  <th>Remarks</th>
                   <th>Marked By</th>
                 </tr>
               </thead>
@@ -425,9 +432,11 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
                 {stuAttendance.map((a) => (
                   <tr key={a.id}>
                     <td>{a.dateKey}</td>
+                    <td>{a.session || "DAILY"}</td>
                     <td>
                       <span className="badge badge-primary">{a.status}</span>
                     </td>
+                    <td>{a.remarks || "—"}</td>
                     <td>{a.markedByName}</td>
                   </tr>
                 ))}
@@ -445,24 +454,40 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
               <thead>
                 <tr>
                   <th>Invoice</th>
-                  <th>Net Payable</th>
+                  <th>Net / Paid / Pending</th>
                   <th>Due Date</th>
                   <th>Status</th>
                   <th>Receipt</th>
                 </tr>
               </thead>
               <tbody>
-                {stuFees.map((f) => (
-                  <tr key={f.id}>
-                    <td>{f.title}</td>
-                    <td>₹{netPayableInr(f).toLocaleString("en-IN")}</td>
-                    <td>{f.dueDate}</td>
-                    <td>
-                      <span className={`badge ${f.status === "PAID" ? "badge-success" : "badge-warn"}`}>{f.status}</span>
-                    </td>
-                    <td>{f.receiptNumber || "—"}</td>
-                  </tr>
-                ))}
+                {stuFees.map((f) => {
+                  const todayKey = new Date().toISOString().slice(0, 10);
+                  const overdue = Phase4Validator.isInvoiceOverdue(f, todayKey);
+                  return (
+                    <tr key={f.id}>
+                      <td>{f.title}</td>
+                      <td>
+                        <div>₹{netPayableInr(f).toLocaleString("en-IN")}</div>
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                          Paid: ₹{effectivePaidAmountInr(f).toLocaleString("en-IN")} • Bal: ₹
+                          {pendingAmountInr(f).toLocaleString("en-IN")}
+                        </div>
+                      </td>
+                      <td>{f.dueDate}</td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            f.status === "PAID" ? "badge-success" : overdue ? "badge-danger" : "badge-warn"
+                          }`}
+                        >
+                          {overdue ? `${f.status} (OVERDUE)` : f.status}
+                        </span>
+                      </td>
+                      <td>{f.receiptNumber || "—"}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

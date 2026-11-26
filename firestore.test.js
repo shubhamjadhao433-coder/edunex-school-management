@@ -647,3 +647,374 @@ test("Phase 3: Parent linking isolation, anti-self-linking guard, academics & im
   await assertFails(alphaOwner.collection("student_promotions").doc("pr_1").delete());
 });
 
+test("Phase 4A: Attendance RBAC (Teacher student-only + read-only own attendance), Fees, Partial Payments, Immutable Receipts & Parent Isolation", async () => {
+  const TEACHER_UID = "p4_teacher_1";
+  const OTHER_TEACHER_UID = "p4_teacher_2";
+  const ACCOUNTANT_UID = "p4_accountant_1";
+  const PARENT_UID = "p4_parent_1";
+  const UNLINKED_PARENT_UID = "p4_parent_2";
+
+  await seedSchool("school_alpha", OWNER_UID, [
+    OWNER_UID,
+    TEACHER_UID,
+    OTHER_TEACHER_UID,
+    ACCOUNTANT_UID,
+    PARENT_UID,
+    UNLINKED_PARENT_UID,
+  ]);
+  await seedSchool("school_beta", OTHER_UID, [OTHER_UID]);
+
+  const created = pastDate(10000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const alphaRef = db.collection("schools").doc("school_alpha");
+    await alphaRef.collection("members").doc(TEACHER_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: TEACHER_UID,
+      displayName: "Kavita Teacher", email: "kavita@alpha.edu.in", role: "TEACHER", status: "ACTIVE",
+      createdAt: created, updatedAt: created,
+    });
+    await alphaRef.collection("members").doc(OTHER_TEACHER_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: OTHER_TEACHER_UID,
+      displayName: "Rohan Teacher", email: "rohan@alpha.edu.in", role: "TEACHER", status: "ACTIVE",
+      createdAt: created, updatedAt: created,
+    });
+    await alphaRef.collection("members").doc(ACCOUNTANT_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: ACCOUNTANT_UID,
+      displayName: "Suresh Accountant", email: "suresh@alpha.edu.in", role: "ACCOUNTANT", status: "ACTIVE",
+      createdAt: created, updatedAt: created,
+    });
+    await alphaRef.collection("members").doc(PARENT_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: PARENT_UID,
+      displayName: "Sunil Parent", email: "sunil@alpha.edu.in", role: "PARENT", status: "ACTIVE",
+      createdAt: created, updatedAt: created,
+    });
+    await alphaRef.collection("members").doc(UNLINKED_PARENT_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: UNLINKED_PARENT_UID,
+      displayName: "Other Parent", email: "other@alpha.edu.in", role: "PARENT", status: "ACTIVE",
+      createdAt: created, updatedAt: created,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: "owner@alpha.edu.in", email_verified: true }).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID, { email: "kavita@alpha.edu.in", email_verified: true }).firestore();
+  const accountantDb = testEnv.authenticatedContext(ACCOUNTANT_UID, { email: "suresh@alpha.edu.in", email_verified: true }).firestore();
+  const parentDb = testEnv.authenticatedContext(PARENT_UID, { email: "sunil@alpha.edu.in", email_verified: true }).firestore();
+  const unlinkedParentDb = testEnv.authenticatedContext(UNLINKED_PARENT_UID, { email: "other@alpha.edu.in", email_verified: true }).firestore();
+  const otherSchoolDb = testEnv.authenticatedContext(OTHER_UID, { email: "other@beta.edu.in", email_verified: true }).firestore();
+
+  const alphaOwner = ownerDb.collection("schools").doc("school_alpha");
+  const alphaTeacher = teacherDb.collection("schools").doc("school_alpha");
+  const alphaAccountant = accountantDb.collection("schools").doc("school_alpha");
+  const alphaParent = parentDb.collection("schools").doc("school_alpha");
+
+  // 1. Teacher CAN mark & update student attendance (including LEAVE & MORNING session)
+  await assertSucceeds(
+    alphaTeacher.collection("attendance").doc("stu_1_ay2026_2026-11-26_MORNING").set({
+      schoolId: "school_alpha",
+      schoolOwnerId: OWNER_UID,
+      accessibleUids: [OWNER_UID, TEACHER_UID],
+      parentUid: PARENT_UID,
+      parentUids: [PARENT_UID],
+      studentId: "stu_1",
+      studentName: "Aarav Deshmukh",
+      className: "Class 8",
+      section: "A",
+      academicYearId: "ay2026",
+      academicYear: "2026-27",
+      dateKey: "2026-11-26",
+      session: "MORNING",
+      status: "LEAVE",
+      remarks: "Medical leave",
+      markedByUid: TEACHER_UID,
+      markedByName: "Kavita Teacher",
+      markedByRole: "TEACHER",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    alphaTeacher.collection("attendance").doc("stu_1_ay2026_2026-11-26_MORNING").update({
+      status: "PRESENT",
+      remarks: "Joined late",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Accountant & Parent CANNOT write student attendance
+  await assertFails(
+    alphaAccountant.collection("attendance").doc("stu_1_ay2026_2026-11-27_DAILY").set({
+      schoolId: "school_alpha",
+      schoolOwnerId: OWNER_UID,
+      accessibleUids: [OWNER_UID, ACCOUNTANT_UID],
+      studentId: "stu_1",
+      studentName: "Aarav Deshmukh",
+      className: "Class 8",
+      section: "A",
+      dateKey: "2026-11-27",
+      status: "PRESENT",
+      markedByName: "Suresh",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    alphaParent.collection("attendance").doc("stu_1_ay2026_2026-11-26_MORNING").update({
+      status: "PRESENT",
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // 2. Teacher Attendance: Owner CAN mark & correct; Teacher CANNOT create/update even own; Teacher reads ONLY own
+  await assertSucceeds(
+    alphaOwner.collection("teacher_attendance").doc("tch_1_ay2026_2026-11-26").set({
+      schoolId: "school_alpha",
+      schoolOwnerId: OWNER_UID,
+      teacherId: "tch_1",
+      teacherUid: TEACHER_UID,
+      teacherName: "Kavita Teacher",
+      employeeCode: "TCH-101",
+      department: "Science",
+      academicYearId: "ay2026",
+      academicYear: "2026-27",
+      dateKey: "2026-11-26",
+      status: "PRESENT",
+      checkInTime: "08:25",
+      markedByUid: OWNER_UID,
+      markedByName: "Dr. Owner",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    alphaOwner.collection("teacher_attendance").doc("tch_2_ay2026_2026-11-26").set({
+      schoolId: "school_alpha",
+      schoolOwnerId: OWNER_UID,
+      teacherId: "tch_2",
+      teacherUid: OTHER_TEACHER_UID,
+      teacherName: "Rohan Teacher",
+      employeeCode: "TCH-102",
+      dateKey: "2026-11-26",
+      status: "LATE",
+      markedByUid: OWNER_UID,
+      markedByName: "Dr. Owner",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    alphaOwner.collection("teacher_attendance").doc("tch_1_ay2026_2026-11-26").update({
+      status: "LATE",
+      checkInTime: "09:10",
+      correctedByUid: OWNER_UID,
+      correctedByName: "Dr. Owner",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Teacher reads own OK, denied reading other teacher or updating/creating own
+  await assertSucceeds(alphaTeacher.collection("teacher_attendance").doc("tch_1_ay2026_2026-11-26").get());
+  await assertFails(alphaTeacher.collection("teacher_attendance").doc("tch_2_ay2026_2026-11-26").get());
+  await assertFails(
+    alphaTeacher.collection("teacher_attendance").doc("tch_1_ay2026_2026-11-26").update({
+      status: "PRESENT",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    alphaTeacher.collection("teacher_attendance").doc("tch_1_ay2026_2026-11-27").set({
+      schoolId: "school_alpha",
+      schoolOwnerId: OWNER_UID,
+      teacherId: "tch_1",
+      teacherUid: TEACHER_UID,
+      teacherName: "Kavita Teacher",
+      dateKey: "2026-11-27",
+      status: "PRESENT",
+      markedByUid: TEACHER_UID,
+      markedByName: "Kavita Teacher",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // 3. Fees & Structures & Partial Payments & Immutable Receipts
+  await assertSucceeds(
+    alphaAccountant.collection("fee_structures").doc("fs_term2").set({
+      schoolId: "school_alpha",
+      schoolOwnerId: OWNER_UID,
+      academicYearId: "ay2026",
+      academicYear: "2026-27",
+      name: "Term 2 Tuition",
+      category: "TUITION",
+      amountInr: 10000,
+      frequency: "TERM",
+      applicableClassId: "cls_8",
+      applicableClassName: "Class 8",
+      dueDate: "2026-12-05",
+      active: true,
+      createdByUid: ACCOUNTANT_UID,
+      createdByName: "Suresh Accountant",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Teacher CANNOT create fee structure
+  await assertFails(
+    alphaTeacher.collection("fee_structures").doc("fs_hack").set({
+      schoolId: "school_alpha",
+      schoolOwnerId: OWNER_UID,
+      academicYearId: "ay2026",
+      academicYear: "2026-27",
+      name: "Hack Fee",
+      category: "TUITION",
+      amountInr: 500,
+      frequency: "ONE_TIME",
+      applicableClassId: "ALL",
+      applicableClassName: "All Classes",
+      active: true,
+      createdByUid: TEACHER_UID,
+      createdByName: "Kavita",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Accountant creates fee invoice for stu_1 (net = 10000 - 1000 + 0 = 9000)
+  await assertSucceeds(
+    alphaAccountant.collection("fees").doc("fee_stu1_term2").set({
+      schoolId: "school_alpha",
+      schoolOwnerId: OWNER_UID,
+      accessibleUids: [OWNER_UID, ACCOUNTANT_UID],
+      parentUid: PARENT_UID,
+      parentUids: [PARENT_UID],
+      studentId: "stu_1",
+      studentName: "Aarav Deshmukh",
+      className: "Class 8",
+      section: "A",
+      academicYearId: "ay2026",
+      academicYear: "2026-27",
+      feeStructureId: "fs_term2",
+      category: "TUITION",
+      title: "Term 2 Tuition",
+      amountInr: 10000,
+      discountInr: 1000,
+      lateFeeInr: 0,
+      paidAmountInr: 0,
+      dueDate: "2026-12-05",
+      status: "PENDING",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Teacher CANNOT read fee invoice
+  await assertFails(alphaTeacher.collection("fees").doc("fee_stu1_term2").get());
+
+  // Linked Parent CAN read attendance & fee invoice & submit UTR reference (AWAITING_VERIFICATION)
+  await assertSucceeds(alphaParent.collection("attendance").doc("stu_1_ay2026_2026-11-26_MORNING").get());
+  await assertSucceeds(alphaParent.collection("fees").doc("fee_stu1_term2").get());
+  await assertSucceeds(
+    alphaParent.collection("fees").doc("fee_stu1_term2").update({
+      status: "AWAITING_VERIFICATION",
+      paymentMethod: "UPI",
+      paymentReference: "UTR-44556677",
+      updatedAt: pastDate(2000),
+    })
+  );
+  // Parent CANNOT self-mark PAID or read unlinked child's fee
+  await assertFails(
+    alphaParent.collection("fees").doc("fee_stu1_term2").update({
+      status: "PAID",
+      paidAmountInr: 9000,
+      updatedAt: pastDate(1500),
+    })
+  );
+  await assertFails(
+    unlinkedParentDb.collection("schools").doc("school_alpha").collection("fees").doc("fee_stu1_term2").get()
+  );
+
+  // Accountant CANNOT overpay (paidAmountInr > 9000 net)
+  await assertFails(
+    alphaAccountant.collection("fees").doc("fee_stu1_term2").update({
+      paidAmountInr: 9500,
+      status: "PAID",
+      updatedAt: pastDate(1200),
+    })
+  );
+
+  // Accountant records partial payment (4000) + immutable receipt
+  await assertSucceeds(
+    alphaAccountant.collection("fees").doc("fee_stu1_term2").update({
+      paidAmountInr: 4000,
+      status: "PARTIAL",
+      lastPaymentDate: "2026-11-26",
+      receiptNumber: "RCP-261126-100001",
+      paymentMethod: "UPI",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    alphaAccountant.collection("fee_payments").doc("pay_1").set({
+      schoolId: "school_alpha",
+      schoolOwnerId: OWNER_UID,
+      accessibleUids: [OWNER_UID, ACCOUNTANT_UID],
+      parentUid: PARENT_UID,
+      parentUids: [PARENT_UID],
+      feeId: "fee_stu1_term2",
+      feeTitle: "Term 2 Tuition",
+      category: "TUITION",
+      studentId: "stu_1",
+      studentName: "Aarav Deshmukh",
+      className: "Class 8",
+      section: "A",
+      receiptNumber: "RCP-261126-100001",
+      totalInvoiceAmountInr: 9000,
+      amountPaidInr: 4000,
+      remainingBalanceInr: 5000,
+      paymentDate: "2026-11-26",
+      paymentMethod: "UPI",
+      referenceNumber: "UTR-44556677",
+      recordedByUid: ACCOUNTANT_UID,
+      recordedByName: "Suresh Accountant",
+      schoolName: "Bharat Vidya Mandir",
+      createdAt: created,
+    })
+  );
+
+  // Linked Parent CAN read fee_payments receipt; Unlinked parent & Cross-school owner CANNOT
+  await assertSucceeds(alphaParent.collection("fee_payments").doc("pay_1").get());
+  await assertFails(
+    unlinkedParentDb.collection("schools").doc("school_alpha").collection("fee_payments").doc("pay_1").get()
+  );
+  await assertFails(
+    otherSchoolDb.collection("schools").doc("school_alpha").collection("fee_payments").doc("pay_1").get()
+  );
+
+  // Fee Payments are strictly IMMUTABLE (no update, no delete even by Accountant or Owner)
+  await assertFails(
+    alphaAccountant.collection("fee_payments").doc("pay_1").update({ amountPaidInr: 5000 })
+  );
+  await assertFails(
+    alphaOwner.collection("fee_payments").doc("pay_1").delete()
+  );
+
+  // Accountant completes balance (5000 -> 9000 PAID), after which PAID fee cannot be tampered by Accountant
+  await assertSucceeds(
+    alphaAccountant.collection("fees").doc("fee_stu1_term2").update({
+      paidAmountInr: 9000,
+      status: "PAID",
+      lastPaymentDate: "2026-11-26",
+      receiptNumber: "RCP-261126-100002",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    alphaAccountant.collection("fees").doc("fee_stu1_term2").update({
+      paidAmountInr: 1000,
+      status: "PARTIAL",
+      updatedAt: pastDate(200),
+    })
+  );
+});
+
+

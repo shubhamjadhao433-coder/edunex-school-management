@@ -63,6 +63,7 @@ class EduNexRepository(
     }
 
     fun firestoreInstance(): FirebaseFirestore = db
+    fun authInstance(): FirebaseAuth = auth
 
     private fun requireUserId(): String {
         return auth.currentUser?.uid
@@ -1196,31 +1197,45 @@ class EduNexRepository(
         return try {
             val uid = requireUserId()
             val snap = docRef.get().await()
+            val parentUids = (student.parentUids + listOfNotNull(student.parentUid)).distinct().take(10)
             if (snap.exists()) {
-                docRef.update(
-                    mapOf(
-                        "status" to status.name,
-                        "markedByName" to markedByName.trim().take(80).ifEmpty { "Staff" },
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val updates = mutableMapOf<String, Any>(
+                    "status" to status.name,
+                    "markedByUid" to uid,
+                    "markedByName" to markedByName.trim().take(80).ifEmpty { "Staff" },
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (parentUids.isNotEmpty()) {
+                    updates["parentUids"] = parentUids
+                    updates["parentUid"] = parentUids.first()
+                }
+                docRef.update(updates).await()
             } else {
                 val accessible = (school.memberUids + school.ownerId + uid).distinct().take(50)
-                val payload = mapOf(
+                val payload = mutableMapOf<String, Any>(
                     "schoolId" to school.id,
                     "schoolOwnerId" to school.ownerId,
                     "accessibleUids" to accessible,
                     "studentId" to student.id,
                     "studentName" to student.fullName,
+                    "classId" to student.classId,
                     "className" to student.className,
+                    "sectionId" to student.sectionId,
                     "section" to student.section,
+                    "academicYearId" to student.academicYearId,
+                    "academicYear" to student.academicYear.ifBlank { school.academicYear },
                     "dateKey" to dateKey,
+                    "session" to "DAILY",
                     "status" to status.name,
+                    "markedByUid" to uid,
                     "markedByName" to markedByName.trim().take(80).ifEmpty { "Staff" },
-                    "parentUid" to student.parentUid,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null } as Map<String, Any>
+                )
+                if (parentUids.isNotEmpty()) {
+                    payload["parentUid"] = parentUids.first()
+                    payload["parentUids"] = parentUids
+                }
                 docRef.set(payload).await()
             }
             Result.success(Unit)
@@ -1253,23 +1268,34 @@ class EduNexRepository(
             val docRef = db.collection("schools").document(school.id).collection("fees").document()
             path = docRef.path
             val accessible = (school.memberUids + school.ownerId + uid).distinct().take(50)
-            val payload = mapOf(
+            val parentUids = (student.parentUids + listOfNotNull(student.parentUid)).distinct().take(10)
+            val payload = mutableMapOf<String, Any>(
                 "schoolId" to school.id,
                 "schoolOwnerId" to school.ownerId,
                 "accessibleUids" to accessible,
                 "studentId" to student.id,
                 "studentName" to student.fullName,
-                "className" to "${student.className}-${student.section}",
+                "classId" to student.classId,
+                "className" to "${student.className}-${student.section}".take(40),
+                "section" to student.section,
+                "sectionId" to student.sectionId,
+                "academicYearId" to student.academicYearId,
+                "academicYear" to student.academicYear.ifBlank { school.academicYear },
+                "category" to "TUITION",
                 "title" to title.trim(),
                 "amountInr" to amountInr,
                 "discountInr" to discountInr,
                 "lateFeeInr" to lateFeeInr,
+                "paidAmountInr" to 0L,
                 "dueDate" to dueDate.trim(),
                 "status" to FeeStatus.PENDING.name,
-                "parentUid" to student.parentUid,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
-            ).filterValues { it != null } as Map<String, Any>
+            )
+            if (parentUids.isNotEmpty()) {
+                payload["parentUid"] = parentUids.first()
+                payload["parentUids"] = parentUids
+            }
 
             docRef.set(payload).await()
             logAudit(school.id, school.schoolName, "FEE_INVOICE_CREATED", "₹$amountInr for ${student.fullName}", schoolOwnerId = school.ownerId)
@@ -1328,23 +1354,68 @@ class EduNexRepository(
     ): Result<String> {
         val path = "schools/${school.id}/fees/${fee.id}"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             require(fee.status != FeeStatus.PAID.name) { "Receipt already issued for this fee" }
-            val receipt = "RCP-${SimpleDateFormat("yyMMdd", Locale.ROOT).format(Date())}-${(1000..9999).random()}"
+            val today = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
+            val receipt = "RCP-${SimpleDateFormat("yyMMdd", Locale.ROOT).format(Date())}-${(100000..999999).random()}"
+            val normalizedMethod = when (paymentMethod.trim().uppercase(Locale.ROOT)) {
+                "CASH" -> "CASH"
+                "UPI", "UPI_REFERENCE" -> "UPI"
+                "BANK_TRANSFER", "NEFT_IMPS" -> "BANK_TRANSFER"
+                "CHEQUE" -> "CHEQUE"
+                else -> "OTHER"
+            }
+            val remaining = fee.pendingAmountInr.coerceAtLeast(1L)
             val updates = mutableMapOf<String, Any>(
                 "status" to FeeStatus.PAID.name,
+                "paidAmountInr" to fee.netPayableInr,
+                "lastPaymentDate" to today,
                 "receiptNumber" to receipt,
-                "paymentMethod" to paymentMethod.trim().take(40).ifEmpty { "Cash" },
+                "paymentMethod" to normalizedMethod,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             val resolvedRef = paymentReference?.trim()?.takeIf { it.isNotBlank() } ?: fee.paymentReference
             if (!resolvedRef.isNullOrBlank()) {
                 updates["paymentReference"] = resolvedRef.take(80)
             }
-            db.collection("schools").document(school.id)
-                .collection("fees").document(fee.id)
-                .update(updates).await()
-            logAudit(school.id, school.schoolName, "FEE_VERIFIED_PAID", "Receipt $receipt for ${fee.studentName} (₹${fee.netPayableInr})", schoolOwnerId = school.ownerId)
+            val batch = db.batch()
+            val feeRef = db.collection("schools").document(school.id).collection("fees").document(fee.id)
+            val payRef = db.collection("schools").document(school.id).collection("fee_payments").document()
+            batch.update(feeRef, updates)
+            val accessible = (fee.accessibleUids + school.memberUids + school.ownerId + uid).distinct().take(50)
+            val parentUids = (fee.parentUids + listOfNotNull(fee.parentUid)).distinct().take(10)
+            val payPayload = mutableMapOf<String, Any>(
+                "schoolId" to school.id,
+                "schoolOwnerId" to school.ownerId,
+                "accessibleUids" to accessible,
+                "feeId" to fee.id,
+                "feeTitle" to fee.title.take(80),
+                "category" to fee.category.ifBlank { "TUITION" }.take(40),
+                "studentId" to fee.studentId,
+                "studentName" to fee.studentName.take(80),
+                "className" to fee.className.take(40),
+                "section" to fee.section.take(20),
+                "academicYearId" to fee.academicYearId.take(128),
+                "academicYear" to fee.academicYear.ifBlank { school.academicYear }.take(40),
+                "receiptNumber" to receipt,
+                "totalInvoiceAmountInr" to fee.netPayableInr.coerceAtLeast(1L),
+                "amountPaidInr" to remaining.coerceAtMost(fee.netPayableInr.coerceAtLeast(1L)),
+                "remainingBalanceInr" to 0L,
+                "paymentDate" to today,
+                "paymentMethod" to normalizedMethod,
+                "recordedByUid" to uid,
+                "recordedByName" to (auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Accounts Desk").take(80),
+                "schoolName" to school.schoolName.take(120),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (!resolvedRef.isNullOrBlank()) payPayload["referenceNumber"] = resolvedRef.take(80)
+            if (parentUids.isNotEmpty()) {
+                payPayload["parentUid"] = parentUids.first()
+                payPayload["parentUids"] = parentUids
+            }
+            batch.set(payRef, payPayload)
+            batch.commit().await()
+            logAudit(school.id, school.schoolName, "FEE_VERIFIED_PAID", "Receipt $receipt for ${fee.studentName} (₹$remaining)", schoolOwnerId = school.ownerId)
             Result.success(receipt)
         } catch (e: CancellationException) {
             throw e

@@ -489,8 +489,8 @@ fun StudentProfileScreen(
                 StudentProfileTab.OVERVIEW -> {
                     val present = studentAttendance.count { it.status == "PRESENT" || it.status == "LATE" }
                     val attPct = if (studentAttendance.isEmpty()) 0 else (present * 100) / studentAttendance.size
-                    val paidInr = studentFees.filter { it.status == FeeStatus.PAID.name }.sumOf { it.netPayableInr }
-                    val pendInr = studentFees.filter { it.status != FeeStatus.PAID.name }.sumOf { it.netPayableInr }
+                    val paidInr = studentFees.sumOf { it.effectivePaidAmountInr }
+                    val pendInr = studentFees.sumOf { it.pendingAmountInr }
 
                     ProfileSectionCard(title = if (isHindi) "शैक्षणिक व उपस्थिति सारांश" else "Academic & Campus Snapshot") {
                         ProfileRow("Class & Section", "${student.className}-${student.section}")
@@ -637,7 +637,7 @@ fun StudentProfileScreen(
                                         label = rec.status,
                                         tone = when (rec.status) {
                                             "PRESENT" -> BadgeTone.SUCCESS
-                                            "LATE" -> BadgeTone.WARNING
+                                            "LATE", "LEAVE" -> BadgeTone.WARNING
                                             else -> BadgeTone.DANGER
                                         }
                                     )
@@ -660,7 +660,11 @@ fun StudentProfileScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(fee.title, fontWeight = FontWeight.SemiBold)
-                                        Text("Due ${fee.dueDate}${fee.receiptNumber?.let { " • Receipt $it" } ?: ""}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            "Due ${fee.dueDate} • Paid ${formatInr(fee.effectivePaidAmountInr)} • Bal ${formatInr(fee.pendingAmountInr)}${fee.receiptNumber?.let { " • $it" } ?: ""}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(formatInr(fee.netPayableInr), fontWeight = FontWeight.Bold)
@@ -668,6 +672,7 @@ fun StudentProfileScreen(
                                             label = fee.status,
                                             tone = when (fee.status) {
                                                 FeeStatus.PAID.name -> BadgeTone.SUCCESS
+                                                FeeStatus.PARTIAL.name,
                                                 FeeStatus.AWAITING_VERIFICATION.name -> BadgeTone.WARNING
                                                 else -> BadgeTone.DANGER
                                             }

@@ -501,6 +501,7 @@ fun AttendanceScreen(
                                             tone = when (currentStatus) {
                                                 AttendanceStatus.PRESENT -> BadgeTone.SUCCESS
                                                 AttendanceStatus.LATE -> BadgeTone.WARNING
+                                                AttendanceStatus.LEAVE -> BadgeTone.INFO
                                                 AttendanceStatus.ABSENT -> BadgeTone.DANGER
                                             }
                                         )
@@ -632,11 +633,13 @@ fun FeesScreen(
                                         StatusPillBadge(
                                             label = when (feeStatus) {
                                                 FeeStatus.PAID -> strings.paid
+                                                FeeStatus.PARTIAL -> if (isHindi) "आंशिक" else "Partial"
                                                 FeeStatus.AWAITING_VERIFICATION -> strings.awaitingVerificationLabel
                                                 FeeStatus.PENDING -> strings.pending
                                             },
                                             tone = when (feeStatus) {
                                                 FeeStatus.PAID -> BadgeTone.SUCCESS
+                                                FeeStatus.PARTIAL -> BadgeTone.INFO
                                                 FeeStatus.AWAITING_VERIFICATION -> BadgeTone.INFO
                                                 FeeStatus.PENDING -> BadgeTone.WARNING
                                             }

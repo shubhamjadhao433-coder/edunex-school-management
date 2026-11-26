@@ -681,7 +681,7 @@ private fun ParentDashboardSection(
     val childPresent = childAttendance.count { it.status == AttendanceStatus.PRESENT.name || it.status == AttendanceStatus.LATE.name }
     val childPct = if (childAttendance.isEmpty()) 100 else (childPresent * 100) / childAttendance.size
     val childFees = fees.filter { it.studentId == selectedChild.id }
-    val childPending = childFees.filter { it.status != FeeStatus.PAID.name }.sumOf { it.netPayableInr }
+    val childPending = childFees.sumOf { it.pendingAmountInr }
 
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -722,7 +722,7 @@ private fun ParentDashboardSection(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(fee.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Text(
-                        "${formatInr(fee.netPayableInr)} • Due: ${fee.dueDate}",
+                        "${formatInr(fee.netPayableInr)} • Bal ${formatInr(fee.pendingAmountInr)} • Due: ${fee.dueDate}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -743,6 +743,7 @@ private fun ParentDashboardSection(
                 when (feeStatus) {
                     FeeStatus.PAID -> StatusPillBadge(strings.paid, BadgeTone.SUCCESS)
                     FeeStatus.AWAITING_VERIFICATION -> StatusPillBadge(strings.awaitingVerificationLabel, BadgeTone.INFO)
+                    FeeStatus.PARTIAL,
                     FeeStatus.PENDING -> Button(onClick = {
                         paymentReference = ""
                         submittingFee = fee

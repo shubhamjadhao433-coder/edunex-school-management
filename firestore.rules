@@ -87,6 +87,16 @@ service cloud.firestore {
              uids[0] is string;
     }
 
+    function isValidNotificationPrefs(prefs) {
+      return prefs is map &&
+             prefs.keys().hasAll(['enabled', 'attendanceAlerts', 'feeAlerts', 'announcements']) &&
+             prefs.keys().hasOnly(['enabled', 'attendanceAlerts', 'feeAlerts', 'announcements']) &&
+             prefs.enabled is bool &&
+             prefs.attendanceAlerts is bool &&
+             prefs.feeAlerts is bool &&
+             prefs.announcements is bool;
+    }
+
     // 3. Entity Validation Blueprints (Anti-Update-Gap)
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
@@ -98,6 +108,7 @@ service cloud.firestore {
              (!('activeSchoolId' in data) || (data.activeSchoolId is string && data.activeSchoolId.size() <= 128)) &&
              (!('activeSchoolName' in data) || (data.activeSchoolName is string && data.activeSchoolName.size() <= 120)) &&
              (!('activeSchoolOwnerId' in data) || (data.activeSchoolOwnerId is string && data.activeSchoolOwnerId.size() <= 128)) &&
+             (!('notificationPrefs' in data) || isValidNotificationPrefs(data.notificationPrefs)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -188,6 +199,9 @@ service cloud.firestore {
              data.rollNumber is int && data.rollNumber >= 1 && data.rollNumber <= 1000 &&
              data.parentName is string && data.parentName.size() >= 2 && data.parentName.size() <= 80 &&
              data.parentPhone is string && data.parentPhone.size() >= 7 && data.parentPhone.size() <= 20 &&
+             (!('studentUid' in data) || (data.studentUid is string && data.studentUid.size() <= 128)) &&
+             (!('parentUid' in data) || (data.parentUid is string && data.parentUid.size() <= 128)) &&
+             (!('parentUids' in data) || (data.parentUids is list && data.parentUids.size() <= 10)) &&
              (!('archived' in data) || data.archived is bool) &&
              data.status in ['ACTIVE', 'INACTIVE', 'ARCHIVED', 'TRANSFERRED'] &&
              isValidTimestamp(data.createdAt) &&
@@ -227,9 +241,62 @@ service cloud.firestore {
              data.className is string && data.className.size() >= 1 && data.className.size() <= 30 &&
              data.section is string && data.section.size() >= 1 && data.section.size() <= 10 &&
              data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20 &&
-             data.status in ['PRESENT', 'ABSENT', 'LATE'] &&
+             data.status in ['PRESENT', 'ABSENT', 'LATE', 'LEAVE'] &&
+             (!('session' in data) || data.session in ['DAILY', 'MORNING', 'AFTERNOON']) &&
+             (!('academicYearId' in data) || (data.academicYearId is string && data.academicYearId.size() <= 128)) &&
+             (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 40)) &&
+             (!('classId' in data) || (data.classId is string && data.classId.size() <= 128)) &&
+             (!('sectionId' in data) || (data.sectionId is string && data.sectionId.size() <= 128)) &&
+             (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 200)) &&
+             (!('markedByUid' in data) || (data.markedByUid is string && data.markedByUid.size() <= 128)) &&
+             (!('markedByRole' in data) || (data.markedByRole is string && data.markedByRole.size() <= 40)) &&
              data.markedByName is string && data.markedByName.size() >= 1 && data.markedByName.size() <= 80 &&
+             (!('studentUid' in data) || (data.studentUid is string && data.studentUid.size() <= 128)) &&
              (!('parentUid' in data) || (data.parentUid is string && data.parentUid.size() <= 128)) &&
+             (!('parentUids' in data) || (data.parentUids is list && data.parentUids.size() <= 10)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTeacherAttendance(data, pathSchoolId) {
+      return data.schoolId == pathSchoolId &&
+             data.schoolOwnerId is string && data.schoolOwnerId.size() >= 1 && data.schoolOwnerId.size() <= 128 &&
+             data.teacherId is string && data.teacherId.size() >= 1 && data.teacherId.size() <= 128 &&
+             (!('teacherUid' in data) || (data.teacherUid is string && data.teacherUid.size() <= 128)) &&
+             data.teacherName is string && data.teacherName.size() >= 2 && data.teacherName.size() <= 80 &&
+             (!('employeeCode' in data) || (data.employeeCode is string && data.employeeCode.size() <= 40)) &&
+             (!('department' in data) || (data.department is string && data.department.size() <= 60)) &&
+             (!('academicYearId' in data) || (data.academicYearId is string && data.academicYearId.size() <= 128)) &&
+             (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 40)) &&
+             data.dateKey is string && data.dateKey.size() >= 8 && data.dateKey.size() <= 20 &&
+             data.status in ['PRESENT', 'ABSENT', 'LATE', 'LEAVE'] &&
+             (!('checkInTime' in data) || (data.checkInTime is string && data.checkInTime.size() <= 20)) &&
+             (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 200)) &&
+             data.markedByUid is string && data.markedByUid.size() >= 1 && data.markedByUid.size() <= 128 &&
+             data.markedByName is string && data.markedByName.size() >= 1 && data.markedByName.size() <= 80 &&
+             (!('correctedByUid' in data) || (data.correctedByUid is string && data.correctedByUid.size() <= 128)) &&
+             (!('correctedByName' in data) || (data.correctedByName is string && data.correctedByName.size() <= 80)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFeeStructure(data, pathSchoolId) {
+      return data.schoolId == pathSchoolId &&
+             data.schoolOwnerId is string && data.schoolOwnerId.size() >= 1 && data.schoolOwnerId.size() <= 128 &&
+             data.academicYearId is string && data.academicYearId.size() >= 1 && data.academicYearId.size() <= 128 &&
+             data.academicYear is string && data.academicYear.size() >= 2 && data.academicYear.size() <= 40 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+             data.category in ['TUITION', 'ADMISSION', 'EXAMINATION', 'TRANSPORT', 'LIBRARY', 'LAB', 'OTHER'] &&
+             (!('customCategoryName' in data) || (data.customCategoryName is string && data.customCategoryName.size() <= 50)) &&
+             data.amountInr is int && data.amountInr >= 1 && data.amountInr <= 1000000 &&
+             data.frequency in ['ONE_TIME', 'MONTHLY', 'QUARTERLY', 'TERM', 'ANNUAL'] &&
+             data.applicableClassId is string && data.applicableClassId.size() >= 1 && data.applicableClassId.size() <= 128 &&
+             data.applicableClassName is string && data.applicableClassName.size() >= 1 && data.applicableClassName.size() <= 50 &&
+             (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() <= 30)) &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
+             data.active is bool &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -240,19 +307,63 @@ service cloud.firestore {
              isValidAccessibleUids(data.accessibleUids) &&
              data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
              data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 80 &&
-             data.className is string && data.className.size() >= 1 && data.className.size() <= 30 &&
+             data.className is string && data.className.size() >= 1 && data.className.size() <= 40 &&
+             (!('classId' in data) || (data.classId is string && data.classId.size() <= 128)) &&
+             (!('section' in data) || (data.section is string && data.section.size() <= 20)) &&
+             (!('sectionId' in data) || (data.sectionId is string && data.sectionId.size() <= 128)) &&
+             (!('academicYearId' in data) || (data.academicYearId is string && data.academicYearId.size() <= 128)) &&
+             (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 40)) &&
+             (!('feeStructureId' in data) || (data.feeStructureId is string && data.feeStructureId.size() <= 128)) &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 40)) &&
+             (!('customCategory' in data) || (data.customCategory is string && data.customCategory.size() <= 50)) &&
              data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
              data.amountInr is int && data.amountInr >= 1 && data.amountInr <= 1000000 &&
              data.discountInr is int && data.discountInr >= 0 && data.discountInr <= 500000 &&
              data.lateFeeInr is int && data.lateFeeInr >= 0 && data.lateFeeInr <= 100000 &&
+             (!('paidAmountInr' in data) || (data.paidAmountInr is int && data.paidAmountInr >= 0 && data.paidAmountInr <= (data.amountInr - data.discountInr + data.lateFeeInr))) &&
              data.dueDate is string && data.dueDate.size() >= 4 && data.dueDate.size() <= 30 &&
-             data.status in ['PENDING', 'AWAITING_VERIFICATION', 'PAID'] &&
+             (!('lastPaymentDate' in data) || (data.lastPaymentDate is string && data.lastPaymentDate.size() <= 30)) &&
+             data.status in ['PENDING', 'PARTIAL', 'AWAITING_VERIFICATION', 'PAID'] &&
              (!('receiptNumber' in data) || (data.receiptNumber is string && data.receiptNumber.size() <= 40)) &&
              (!('paymentMethod' in data) || (data.paymentMethod is string && data.paymentMethod.size() <= 40)) &&
              (!('paymentReference' in data) || (data.paymentReference is string && data.paymentReference.size() <= 80)) &&
+             (!('studentUid' in data) || (data.studentUid is string && data.studentUid.size() <= 128)) &&
              (!('parentUid' in data) || (data.parentUid is string && data.parentUid.size() <= 128)) &&
+             (!('parentUids' in data) || (data.parentUids is list && data.parentUids.size() <= 10)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFeePayment(data, pathSchoolId) {
+      return data.schoolId == pathSchoolId &&
+             data.schoolOwnerId is string && data.schoolOwnerId.size() >= 1 && data.schoolOwnerId.size() <= 128 &&
+             isValidAccessibleUids(data.accessibleUids) &&
+             data.feeId is string && data.feeId.size() >= 1 && data.feeId.size() <= 128 &&
+             data.feeTitle is string && data.feeTitle.size() >= 2 && data.feeTitle.size() <= 80 &&
+             (!('category' in data) || (data.category is string && data.category.size() <= 40)) &&
+             data.studentId is string && data.studentId.size() >= 1 && data.studentId.size() <= 128 &&
+             data.studentName is string && data.studentName.size() >= 2 && data.studentName.size() <= 80 &&
+             (!('admissionNo' in data) || (data.admissionNo is string && data.admissionNo.size() <= 40)) &&
+             data.className is string && data.className.size() >= 1 && data.className.size() <= 40 &&
+             (!('section' in data) || (data.section is string && data.section.size() <= 20)) &&
+             (!('academicYearId' in data) || (data.academicYearId is string && data.academicYearId.size() <= 128)) &&
+             (!('academicYear' in data) || (data.academicYear is string && data.academicYear.size() <= 40)) &&
+             data.receiptNumber is string && data.receiptNumber.size() >= 4 && data.receiptNumber.size() <= 40 &&
+             data.totalInvoiceAmountInr is int && data.totalInvoiceAmountInr >= 1 && data.totalInvoiceAmountInr <= 1200000 &&
+             data.amountPaidInr is int && data.amountPaidInr >= 1 && data.amountPaidInr <= data.totalInvoiceAmountInr &&
+             data.remainingBalanceInr is int && data.remainingBalanceInr >= 0 && data.remainingBalanceInr <= data.totalInvoiceAmountInr &&
+             data.paymentDate is string && data.paymentDate.size() >= 8 && data.paymentDate.size() <= 20 &&
+             data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'UPI', 'CHEQUE', 'OTHER'] &&
+             (!('customMethodName' in data) || (data.customMethodName is string && data.customMethodName.size() <= 50)) &&
+             (!('referenceNumber' in data) || (data.referenceNumber is string && data.referenceNumber.size() <= 80)) &&
+             (!('remarks' in data) || (data.remarks is string && data.remarks.size() <= 200)) &&
+             data.recordedByUid is string && data.recordedByUid == request.auth.uid &&
+             data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 80 &&
+             data.schoolName is string && data.schoolName.size() >= 2 && data.schoolName.size() <= 120 &&
+             (!('studentUid' in data) || (data.studentUid is string && data.studentUid.size() <= 128)) &&
+             (!('parentUid' in data) || (data.parentUid is string && data.parentUid.size() <= 128)) &&
+             (!('parentUids' in data) || (data.parentUids is list && data.parentUids.size() <= 10)) &&
+             isValidTimestamp(data.createdAt);
     }
 
     function isValidNotification(data, pathSchoolId) {
@@ -264,6 +375,11 @@ service cloud.firestore {
              data.category in ['ANNOUNCEMENT', 'FEE_ALERT', 'ATTENDANCE', 'VERIFICATION'] &&
              data.targetRole in ['ALL', 'TEACHER', 'PARENT', 'STUDENT', 'ACCOUNTANT'] &&
              data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 80 &&
+             (!('targetUids' in data) || (data.targetUids is list && data.targetUids.size() <= 50)) &&
+             (!('studentId' in data) || (data.studentId is string && data.studentId.size() <= 128)) &&
+             (!('dedupKey' in data) || (data.dedupKey is string && data.dedupKey.size() <= 160)) &&
+             (!('readByUids' in data) || (data.readByUids is list && data.readByUids.size() <= 200)) &&
+             (!('deepLinkSection' in data) || (data.deepLinkSection is string && data.deepLinkSection.size() <= 40)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -307,7 +423,7 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        (incoming().activeRole != 'SUPER_ADMIN' || isSuperAdmin()) &&
                        incoming().keys().hasAll(['userId', 'displayName', 'email', 'activeRole', 'language', 'darkMode', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'activeSchoolId', 'activeSchoolName', 'activeSchoolOwnerId', 'activeRole', 'language', 'darkMode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'activeSchoolId', 'activeSchoolName', 'activeSchoolOwnerId', 'activeRole', 'language', 'darkMode', 'notificationPrefs', 'createdAt', 'updatedAt']) &&
                        isValidUserProfile(incoming());
 
       allow update: if isSignedIn() &&
@@ -321,7 +437,7 @@ service cloud.firestore {
                            (incoming().activeRole != 'SUPER_ADMIN' || isSuperAdmin()) &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'displayName', 'activeSchoolId', 'activeSchoolName',
-                             'activeSchoolOwnerId', 'activeRole', 'language', 'darkMode', 'updatedAt'
+                             'activeSchoolOwnerId', 'activeRole', 'language', 'darkMode', 'notificationPrefs', 'updatedAt'
                            ])
                          )
                        );
@@ -532,12 +648,13 @@ service cloud.firestore {
         );
       }
 
-      // 7b. Students Subcollection (School-Level Tenant + Parent Link Isolation)
+      // 7b. Students Subcollection (School-Level Tenant + Parent Link + Student Self Isolation)
       match /students/{studentId} {
         allow get: if isSignedIn() && isValidId(schoolId) && isValidId(studentId) && (
           isSuperAdmin() ||
           (resource != null && (
             existing().schoolOwnerId == request.auth.uid ||
+            ('studentUid' in existing() && existing().studentUid == request.auth.uid) ||
             request.auth.uid == existing().parentUid ||
             ('parentUids' in existing() && request.auth.uid in existing().parentUids) ||
             (request.auth.uid in existing().accessibleUids && !hasActiveMemberRole(schoolId, ['PARENT', 'STUDENT']))
@@ -545,6 +662,7 @@ service cloud.firestore {
         );
         allow list: if isSignedIn() && (
           resource.data.schoolOwnerId == request.auth.uid ||
+          ('studentUid' in resource.data && resource.data.studentUid == request.auth.uid) ||
           request.auth.uid == resource.data.parentUid ||
           ('parentUids' in resource.data && request.auth.uid in resource.data.parentUids) ||
           (request.auth.uid in resource.data.accessibleUids && !hasActiveMemberRole(schoolId, ['PARENT', 'STUDENT'])) ||
@@ -612,16 +730,29 @@ service cloud.firestore {
         allow delete: if isSignedIn() && isValidId(schoolId) && isValidId(teacherId) && isSuperAdmin();
       }
 
-      // 7d. Attendance Subcollection
+      // 7d. Student Attendance Subcollection (Teachers & Leadership manage; Parents read linked child; Students read own only)
       match /attendance/{recordId} {
         allow get: if isSignedIn() && isValidId(schoolId) && isValidId(recordId) && (
           isSuperAdmin() ||
-          (resource != null && (existing().schoolOwnerId == request.auth.uid || request.auth.uid in existing().accessibleUids))
+          isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          (resource != null && (
+            existing().schoolOwnerId == request.auth.uid ||
+            ('studentUid' in existing() && existing().studentUid == request.auth.uid) ||
+            existing().parentUid == request.auth.uid ||
+            ('parentUids' in existing() && request.auth.uid in existing().parentUids) ||
+            hasActiveMemberRole(schoolId, ['TEACHER']) ||
+            (request.auth.uid in existing().accessibleUids && !hasActiveMemberRole(schoolId, ['PARENT', 'STUDENT']))
+          ))
         );
         allow list: if isSignedIn() && (
+          isSuperAdminToken() ||
           resource.data.schoolOwnerId == request.auth.uid ||
-          request.auth.uid in resource.data.accessibleUids ||
-          isSuperAdminToken()
+          isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          ('studentUid' in resource.data && resource.data.studentUid == request.auth.uid) ||
+          resource.data.parentUid == request.auth.uid ||
+          ('parentUids' in resource.data && request.auth.uid in resource.data.parentUids) ||
+          hasActiveMemberRole(schoolId, ['TEACHER']) ||
+          (request.auth.uid in resource.data.accessibleUids && !hasActiveMemberRole(schoolId, ['PARENT', 'STUDENT']))
         );
 
         allow create: if isSignedIn() &&
@@ -634,11 +765,12 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'schoolId', 'schoolOwnerId', 'accessibleUids', 'studentId', 'studentName',
-                           'className', 'section', 'dateKey', 'status', 'markedByName',
-                           'parentUid', 'createdAt', 'updatedAt'
+                           'classId', 'className', 'sectionId', 'section', 'academicYearId', 'academicYear',
+                           'dateKey', 'session', 'status', 'remarks', 'markedByUid', 'markedByName', 'markedByRole',
+                           'studentUid', 'parentUid', 'parentUids', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidAttendance(incoming(), schoolId) &&
-                         isSchoolMemberOrOwner(schoolId) &&
+                         (isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId) || hasActiveMemberRole(schoolId, ['TEACHER'])) &&
                          get(/databases/$(database)/documents/schools/$(schoolId)).data.ownerId == incoming().schoolOwnerId &&
                          incoming().schoolOwnerId in incoming().accessibleUids;
 
@@ -651,9 +783,11 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt && (
                            isSuperAdmin() ||
                            (
-                             (existing().schoolOwnerId == request.auth.uid || isSchoolMemberOrOwner(schoolId)) &&
+                             (isAuthorizedSchoolAdminOrOwner(schoolId) || hasActiveMemberRole(schoolId, ['TEACHER'])) &&
                              incoming().diff(existing()).affectedKeys().hasOnly([
-                               'status', 'markedByName', 'accessibleUids', 'updatedAt'
+                               'status', 'session', 'remarks', 'markedByUid', 'markedByName', 'markedByRole',
+                               'academicYearId', 'academicYear', 'classId', 'sectionId', 'studentUid', 'parentUid', 'parentUids',
+                               'accessibleUids', 'updatedAt'
                              ])
                            )
                          );
@@ -663,16 +797,90 @@ service cloud.firestore {
         );
       }
 
-      // 7e. Fees Subcollection (Terminal PAID lock + AWAITING_VERIFICATION support)
+      // 7d-2. Teacher Attendance Subcollection (Authorized Admins mark/correct; Teachers read own only & NEVER modify)
+      match /teacher_attendance/{recordId} {
+        allow get: if isSignedIn() && isValidId(schoolId) && isValidId(recordId) && (
+          isSuperAdmin() ||
+          isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          (resource != null && (
+            existing().schoolOwnerId == request.auth.uid ||
+            ('teacherUid' in existing() && existing().teacherUid == request.auth.uid)
+          ))
+        );
+        allow list: if isSignedIn() && (
+          isSuperAdminToken() ||
+          resource.data.schoolOwnerId == request.auth.uid ||
+          isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          ('teacherUid' in resource.data && resource.data.teacherUid == request.auth.uid)
+        );
+
+        allow create: if isSignedIn() &&
+                         isValidId(schoolId) &&
+                         isValidId(recordId) &&
+                         isValidTeacherAttendance(incoming(), schoolId) &&
+                         (isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId)) &&
+                         get(/databases/$(database)/documents/schools/$(schoolId)).data.ownerId == incoming().schoolOwnerId;
+
+        allow update: if isSignedIn() &&
+                         isValidId(schoolId) &&
+                         isValidId(recordId) &&
+                         isValidTeacherAttendance(incoming(), schoolId) &&
+                         incoming().schoolId == existing().schoolId &&
+                         incoming().schoolOwnerId == existing().schoolOwnerId &&
+                         incoming().teacherId == existing().teacherId &&
+                         incoming().dateKey == existing().dateKey &&
+                         incoming().createdAt == existing().createdAt &&
+                         (isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId));
+
+        allow delete: if isSignedIn() && isValidId(schoolId) && isValidId(recordId) && isSuperAdmin();
+      }
+
+      // 7e-0. Fee Structures Subcollection (Finance/Leadership manage; school members read)
+      match /fee_structures/{structureId} {
+        allow get, list: if isSignedIn() && (isSuperAdminToken() || isSchoolMemberOrOwner(schoolId));
+
+        allow create: if isSignedIn() &&
+                         isValidId(schoolId) &&
+                         isValidId(structureId) &&
+                         isValidFeeStructure(incoming(), schoolId) &&
+                         (isSuperAdmin() || isSchoolFinanceOrLeadership(schoolId)) &&
+                         get(/databases/$(database)/documents/schools/$(schoolId)).data.ownerId == incoming().schoolOwnerId;
+
+        allow update: if isSignedIn() &&
+                         isValidId(schoolId) &&
+                         isValidId(structureId) &&
+                         isValidFeeStructure(incoming(), schoolId) &&
+                         incoming().schoolId == existing().schoolId &&
+                         incoming().schoolOwnerId == existing().schoolOwnerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (isSuperAdmin() || isSchoolFinanceOrLeadership(schoolId));
+
+        allow delete: if isSignedIn() && isValidId(schoolId) && isValidId(structureId) && (
+          isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId)
+        );
+      }
+
+      // 7e. Fees Subcollection (Finance/Leadership manage; Parent linked-child read & ref submit; Student read own only)
       match /fees/{feeId} {
         allow get: if isSignedIn() && isValidId(schoolId) && isValidId(feeId) && (
           isSuperAdmin() ||
-          (resource != null && (existing().schoolOwnerId == request.auth.uid || request.auth.uid in existing().accessibleUids))
+          isSchoolFinanceOrLeadership(schoolId) ||
+          (resource != null && (
+            existing().schoolOwnerId == request.auth.uid ||
+            ('studentUid' in existing() && existing().studentUid == request.auth.uid) ||
+            existing().parentUid == request.auth.uid ||
+            ('parentUids' in existing() && request.auth.uid in existing().parentUids) ||
+            (request.auth.uid in existing().accessibleUids && !hasActiveMemberRole(schoolId, ['PARENT', 'STUDENT', 'TEACHER']))
+          ))
         );
         allow list: if isSignedIn() && (
+          isSuperAdminToken() ||
           resource.data.schoolOwnerId == request.auth.uid ||
-          request.auth.uid in resource.data.accessibleUids ||
-          isSuperAdminToken()
+          isSchoolFinanceOrLeadership(schoolId) ||
+          ('studentUid' in resource.data && resource.data.studentUid == request.auth.uid) ||
+          resource.data.parentUid == request.auth.uid ||
+          ('parentUids' in resource.data && request.auth.uid in resource.data.parentUids) ||
+          (request.auth.uid in resource.data.accessibleUids && !hasActiveMemberRole(schoolId, ['PARENT', 'STUDENT', 'TEACHER']))
         );
 
         allow create: if isSignedIn() &&
@@ -685,12 +893,14 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'schoolId', 'schoolOwnerId', 'accessibleUids', 'studentId', 'studentName',
-                           'className', 'title', 'amountInr', 'discountInr', 'lateFeeInr',
-                           'dueDate', 'status', 'receiptNumber', 'paymentMethod', 'paymentReference',
-                           'parentUid', 'createdAt', 'updatedAt'
+                           'classId', 'className', 'section', 'sectionId', 'academicYearId', 'academicYear',
+                           'feeStructureId', 'category', 'customCategory',
+                           'title', 'amountInr', 'discountInr', 'lateFeeInr', 'paidAmountInr',
+                           'dueDate', 'lastPaymentDate', 'status', 'receiptNumber', 'paymentMethod', 'paymentReference',
+                           'studentUid', 'parentUid', 'parentUids', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidFee(incoming(), schoolId) &&
-                         isSchoolMemberOrOwner(schoolId) &&
+                         (isSuperAdmin() || isSchoolFinanceOrLeadership(schoolId)) &&
                          get(/databases/$(database)/documents/schools/$(schoolId)).data.ownerId == incoming().schoolOwnerId &&
                          incoming().schoolOwnerId in incoming().accessibleUids;
 
@@ -703,11 +913,21 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt && (
                            isSuperAdmin() ||
                            (
-                             (existing().schoolOwnerId == request.auth.uid || isSchoolMemberOrOwner(schoolId)) &&
+                             isSchoolFinanceOrLeadership(schoolId) &&
                              existing().status != 'PAID' &&
                              incoming().diff(existing()).affectedKeys().hasOnly([
-                               'status', 'discountInr', 'lateFeeInr', 'receiptNumber',
-                               'paymentMethod', 'paymentReference', 'accessibleUids', 'updatedAt'
+                               'status', 'discountInr', 'lateFeeInr', 'paidAmountInr', 'lastPaymentDate',
+                               'receiptNumber', 'paymentMethod', 'paymentReference', 'accessibleUids',
+                               'studentUid', 'parentUid', 'parentUids', 'updatedAt'
+                             ])
+                           ) ||
+                           (
+                             hasActiveMemberRole(schoolId, ['PARENT']) &&
+                             (existing().parentUid == request.auth.uid || ('parentUids' in existing() && request.auth.uid in existing().parentUids)) &&
+                             existing().status in ['PENDING', 'PARTIAL', 'AWAITING_VERIFICATION'] &&
+                             incoming().status == 'AWAITING_VERIFICATION' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'status', 'paymentMethod', 'paymentReference', 'updatedAt'
                              ])
                            )
                          );
@@ -717,16 +937,59 @@ service cloud.firestore {
         );
       }
 
-      // 7f. Notifications Subcollection
+      // 7e-2. Immutable Fee Payments & Receipts Ledger
+      match /fee_payments/{paymentId} {
+        allow get: if isSignedIn() && isValidId(schoolId) && isValidId(paymentId) && (
+          isSuperAdmin() ||
+          isSchoolFinanceOrLeadership(schoolId) ||
+          (resource != null && (
+            existing().schoolOwnerId == request.auth.uid ||
+            ('studentUid' in existing() && existing().studentUid == request.auth.uid) ||
+            existing().parentUid == request.auth.uid ||
+            ('parentUids' in existing() && request.auth.uid in existing().parentUids)
+          ))
+        );
+        allow list: if isSignedIn() && (
+          isSuperAdminToken() ||
+          resource.data.schoolOwnerId == request.auth.uid ||
+          isSchoolFinanceOrLeadership(schoolId) ||
+          ('studentUid' in resource.data && resource.data.studentUid == request.auth.uid) ||
+          resource.data.parentUid == request.auth.uid ||
+          ('parentUids' in resource.data && request.auth.uid in resource.data.parentUids)
+        );
+
+        allow create: if isSignedIn() &&
+                         isValidId(schoolId) &&
+                         isValidId(paymentId) &&
+                         (isSuperAdmin() || isSchoolFinanceOrLeadership(schoolId)) &&
+                         isValidFeePayment(incoming(), schoolId) &&
+                         exists(/databases/$(database)/documents/schools/$(schoolId)/fees/$(incoming().feeId)) &&
+                         get(/databases/$(database)/documents/schools/$(schoolId)).data.ownerId == incoming().schoolOwnerId;
+
+        allow update, delete: if false;
+      }
+
+      // 7f. Notifications Subcollection (Targeted recipients + member readByUids tracking)
       match /notifications/{notificationId} {
         allow get: if isSignedIn() && isValidId(schoolId) && isValidId(notificationId) && (
           isSuperAdmin() ||
-          (resource != null && (existing().schoolOwnerId == request.auth.uid || request.auth.uid in existing().accessibleUids))
+          isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          (resource != null && (
+            existing().schoolOwnerId == request.auth.uid ||
+            (
+              request.auth.uid in existing().accessibleUids &&
+              (!('targetUids' in existing()) || existing().targetUids.size() == 0 || request.auth.uid in existing().targetUids)
+            )
+          ))
         );
         allow list: if isSignedIn() && (
+          isSuperAdminToken() ||
           resource.data.schoolOwnerId == request.auth.uid ||
-          request.auth.uid in resource.data.accessibleUids ||
-          isSuperAdminToken()
+          isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          (
+            request.auth.uid in resource.data.accessibleUids &&
+            (!('targetUids' in resource.data) || resource.data.targetUids.size() == 0 || request.auth.uid in resource.data.targetUids)
+          )
         );
 
         allow create: if isSignedIn() &&
@@ -738,10 +1001,21 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'schoolId', 'schoolOwnerId', 'accessibleUids', 'title', 'message',
-                           'category', 'targetRole', 'senderName', 'createdAt', 'updatedAt'
+                           'category', 'targetRole', 'senderName',
+                           'targetUids', 'studentId', 'dedupKey', 'readByUids', 'deepLinkSection',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          isValidNotification(incoming(), schoolId) &&
-                         isSchoolMemberOrOwner(schoolId) &&
+                         isSchoolMemberOrOwner(schoolId) && (
+                           isSuperAdmin() ||
+                           isSchoolFinanceOrLeadership(schoolId) ||
+                           hasActiveMemberRole(schoolId, ['TEACHER']) ||
+                           (
+                             hasActiveMemberRole(schoolId, ['PARENT']) &&
+                             incoming().category == 'FEE_ALERT' &&
+                             incoming().targetRole == 'ACCOUNTANT'
+                           )
+                         ) &&
                          get(/databases/$(database)/documents/schools/$(schoolId)).data.ownerId == incoming().schoolOwnerId &&
                          incoming().schoolOwnerId in incoming().accessibleUids;
 
@@ -756,6 +1030,22 @@ service cloud.firestore {
                            (
                              existing().schoolOwnerId == request.auth.uid &&
                              incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'updatedAt'])
+                           ) ||
+                           (
+                             isSchoolMemberOrOwner(schoolId) &&
+                             (
+                               existing().schoolOwnerId == request.auth.uid ||
+                               isAuthorizedSchoolAdminOrOwner(schoolId) ||
+                               (
+                                 request.auth.uid in existing().accessibleUids &&
+                                 (!('targetUids' in existing()) || existing().targetUids.size() == 0 || request.auth.uid in existing().targetUids)
+                               )
+                             ) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['readByUids', 'updatedAt']) &&
+                             incoming().readByUids is list &&
+                             incoming().readByUids.size() <= 200 &&
+                             request.auth.uid in incoming().readByUids &&
+                             (!('readByUids' in existing()) || incoming().readByUids.hasAll(existing().readByUids))
                            )
                          );
 

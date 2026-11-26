@@ -535,8 +535,19 @@ th {
     background: #ffffff;
     color: #000000;
   }
-  .card {
+  .card,
+  .receipt-print-sheet {
     box-shadow: none;
     border: 1px solid #cccccc;
+  }
+  .modal-backdrop {
+    position: static;
+    background: transparent;
+    padding: 0;
+  }
+  .modal-card {
+    max-width: 100%;
+    max-height: none;
+    overflow: visible;
   }
 }

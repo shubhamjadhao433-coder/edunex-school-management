@@ -29,6 +29,7 @@ import {
   ensureUserProfile,
   isVerifiedSuperAdminUser,
   joinSchoolByCode,
+  markOrCorrectTeacherAttendance,
   markStudentAttendance,
   observeAllSchoolsForSuperAdmin,
   observeAuditLogs,
@@ -43,10 +44,13 @@ import {
   observeUserProfile,
   promoteStudentsBatch,
   publishNotification,
+  recordFeePaymentAndIssueReceipt,
   registerSchool,
   resubmitVerificationDoc,
   saveAcademicYear,
+  saveBatchStudentAttendance,
   saveClassSection,
+  saveFeeStructure,
   saveMedicalNote,
   saveSchoolClass,
   saveStaffMember,
@@ -66,13 +70,16 @@ import {
   updateUserWorkspace,
   uploadPersonDocument,
   verifyAndMarkFeePaid,
+  assignFeesToStudents,
 } from "./services/edunexService";
 import type {
   AcademicYear,
   AttendanceRecord,
   AuditLog,
   ClassSection,
+  FeePaymentRecord,
   FeeRecord,
+  FeeStructure,
   ParentStudentLink,
   PersonDocument,
   SavedSchoolTenant,
@@ -90,6 +97,7 @@ import type {
   SubscriptionPlanConfig,
   SupportTicket,
   Teacher,
+  TeacherAttendanceRecord,
   UserProfile,
   UserRole,
 } from "./types/edunex";
@@ -103,6 +111,8 @@ import { StudentsPage } from "./pages/StudentsPage";
 import { StudentProfilePage } from "./pages/StudentProfilePage";
 import { TeachersStaffPage } from "./pages/TeachersStaffPage";
 import { AcademicsPage } from "./pages/AcademicsPage";
+import { AttendancePage } from "./pages/AttendancePage";
+import { FeesPage } from "./pages/FeesPage";
 
 const SAVED_TENANTS_KEY = "edunex_saved_tenants_v1";
 
@@ -126,6 +136,7 @@ function saveTenantShortcut(tenant: SavedSchoolTenant) {
 
 export interface AppSeedData {
   initialRoute?: string;
+  userUid?: string;
   userEmail?: string | null;
   userName?: string | null;
   isSuperAdmin?: boolean;
@@ -140,6 +151,11 @@ export interface AppSeedData {
   academicYears?: AcademicYear[];
   subjects?: SubjectItem[];
   plans?: SubscriptionPlanConfig[];
+  attendance?: AttendanceRecord[];
+  teacherAttendance?: TeacherAttendanceRecord[];
+  feeStructures?: FeeStructure[];
+  fees?: FeeRecord[];
+  feePayments?: FeePaymentRecord[];
 }
 
 export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }) => {
@@ -176,8 +192,13 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
   const [studentDocs, setStudentDocs] = useState<PersonDocument[]>([]);
   const [transfers, setTransfers] = useState<StudentTransferRecord[]>([]);
   const [promotions, setPromotions] = useState<StudentPromotionRecord[]>([]);
-  const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
-  const [fees, setFees] = useState<FeeRecord[]>([]);
+  const [attendance, setAttendance] = useState<AttendanceRecord[]>(testOverrides?.attendance || []);
+  const [teacherAttendance, setTeacherAttendance] = useState<TeacherAttendanceRecord[]>(
+    testOverrides?.teacherAttendance || []
+  );
+  const [feeStructures, setFeeStructures] = useState<FeeStructure[]>(testOverrides?.feeStructures || []);
+  const [fees, setFees] = useState<FeeRecord[]>(testOverrides?.fees || []);
+  const [feePayments, setFeePayments] = useState<FeePaymentRecord[]>(testOverrides?.feePayments || []);
   const [notifications, setNotifications] = useState<SchoolNotification[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -323,12 +344,61 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
         setPromotions,
         () => {}
       ),
-      observeSchoolSubcollection<AttendanceRecord>(db, sid, "attendance", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setAttendance, () => {}),
-      observeSchoolSubcollection<FeeRecord>(db, sid, "fees", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setFees, () => {}),
+      observeSchoolSubcollection<AttendanceRecord>(
+        db,
+        sid,
+        "attendance",
+        uid,
+        isSuperAdmin ? {} : isParent ? { parentOnlyUid: uid } : { filterByAccessible: true },
+        setAttendance,
+        () => {}
+      ),
+      observeSchoolSubcollection<FeeRecord>(
+        db,
+        sid,
+        "fees",
+        uid,
+        isSuperAdmin ? {} : isParent ? { parentOnlyUid: uid } : { filterByAccessible: true },
+        setFees,
+        () => {}
+      ),
+      observeSchoolSubcollection<FeeStructure>(
+        db,
+        sid,
+        "fee_structures",
+        uid,
+        {},
+        setFeeStructures,
+        () => {}
+      ),
+      observeSchoolSubcollection<FeePaymentRecord>(
+        db,
+        sid,
+        "fee_payments",
+        uid,
+        isSuperAdmin ? {} : isParent ? { parentOnlyUid: uid } : { filterByAccessible: true },
+        setFeePayments,
+        () => {}
+      ),
       observeSchoolSubcollection<SchoolNotification>(db, sid, "notifications", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setNotifications, () => {}),
       observeParentLinks(db, sid, uid, isLeadership || isSuperAdmin, setParentLinks, () => {}),
       observeDocuments(db, sid, "student_documents", uid, isLeadership || isSuperAdmin, setStudentDocs, () => {}),
     ];
+    if (isSuperAdmin || isLeadership || isTeacher) {
+      unsubs.push(
+        observeSchoolSubcollection<TeacherAttendanceRecord>(
+          db,
+          sid,
+          "teacher_attendance",
+          uid,
+          isSuperAdmin || isLeadership ? {} : { selfTeacherUid: uid },
+          setTeacherAttendance,
+          () => {}
+        )
+      );
+    } else {
+      setTeacherAttendance([]);
+    }
     if (!isStudent) {
       unsubs.push(
         observeSchoolSubcollection<Student>(
@@ -709,6 +779,68 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
           onPromoteStudents={async (picked, yr, cid, cname, sid, sname) => {
             if (!clients || !authUser || !activeSchool) return 0;
             return promoteStudentsBatch(clients.db, authUser, activeSchool, picked, enrollments, yr, cid, cname, sid, sname);
+          }}
+        />
+      );
+    }
+
+    if (route === "/dashboard/attendance") {
+      return (
+        <AttendancePage
+          lang={lang}
+          school={activeSchool}
+          activeRole={activeRole}
+          actorUid={testOverrides?.userUid || authUser?.uid || ""}
+          students={students}
+          teachers={teachers}
+          classes={classes}
+          sections={sections}
+          academicYears={academicYears}
+          attendance={attendance}
+          teacherAttendance={teacherAttendance}
+          searchQuery={searchQuery}
+          onSaveBatchStudentAttendance={async (entries, input) => {
+            if (!clients || !authUser || !activeSchool) return entries.length;
+            return saveBatchStudentAttendance(clients.db, authUser, activeSchool, entries, input, attendance);
+          }}
+          onMarkOrCorrectTeacherAttendance={async (tc, input, existing) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await markOrCorrectTeacherAttendance(clients.db, authUser, activeSchool, tc, input, existing);
+          }}
+        />
+      );
+    }
+
+    if (route === "/dashboard/fees") {
+      return (
+        <FeesPage
+          lang={lang}
+          school={activeSchool}
+          activeRole={activeRole}
+          students={students}
+          classes={classes}
+          academicYears={academicYears}
+          feeStructures={feeStructures}
+          fees={fees}
+          feePayments={feePayments}
+          searchQuery={searchQuery}
+          onSaveFeeStructure={async (editing, input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveFeeStructure(clients.db, authUser, activeSchool, editing, input);
+          }}
+          onAssignFeesToStudents={async (targets, input) => {
+            if (!clients || !authUser || !activeSchool) {
+              return { createdCount: targets.length, skippedDuplicateCount: 0 };
+            }
+            return assignFeesToStudents(clients.db, authUser, activeSchool, targets, input, fees);
+          }}
+          onRecordFeePayment={async (fee, student, input) => {
+            if (!clients || !authUser || !activeSchool) return undefined;
+            return recordFeePaymentAndIssueReceipt(clients.db, authUser, activeSchool, fee, student, input);
+          }}
+          onSubmitParentPaymentRef={async (fee, method, ref) => {
+            if (!clients || !activeSchool) return;
+            await submitParentPaymentReference(clients.db, activeSchool, fee, method, ref);
           }}
         />
       );

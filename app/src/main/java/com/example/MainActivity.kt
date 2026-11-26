@@ -106,16 +106,16 @@ import com.example.localization.AppLanguage
 import com.example.localization.EnglishStrings
 import com.example.localization.HindiStrings
 import com.example.localization.LocalAppStrings
-import com.example.ui.screens.AttendanceScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ComingSoonModuleScreen
-import com.example.ui.screens.FeesScreen
 import com.example.ui.screens.MultiTenantSchoolPickerScreen
 import com.example.ui.screens.NoticesScreen
 import com.example.ui.screens.Phase3AcademicsScreen
 import com.example.ui.screens.Phase3StaffScreen
 import com.example.ui.screens.Phase3StudentsScreen
 import com.example.ui.screens.Phase3TeachersScreen
+import com.example.ui.screens.Phase4AttendanceScreen
+import com.example.ui.screens.Phase4FeesScreen
 import com.example.ui.screens.RoleDashboardScreen
 import com.example.ui.screens.SchoolOnboardingScreen
 import com.example.ui.screens.SchoolProfileScreen
@@ -319,6 +319,9 @@ fun AuthenticatedShell(
     val transfersState by viewModel.transfersState.collectAsStateWithLifecycle()
     val promotionsState by viewModel.promotionsState.collectAsStateWithLifecycle()
     val idCardsState by viewModel.idCardsState.collectAsStateWithLifecycle()
+    val teacherAttendanceState by viewModel.teacherAttendanceState.collectAsStateWithLifecycle()
+    val feeStructuresState by viewModel.feeStructuresState.collectAsStateWithLifecycle()
+    val feePaymentsState by viewModel.feePaymentsState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -396,6 +399,9 @@ fun AuthenticatedShell(
     val transfers = (transfersState as? UiState.Success)?.data.orEmpty()
     val promotions = (promotionsState as? UiState.Success)?.data.orEmpty()
     val idCards = (idCardsState as? UiState.Success)?.data.orEmpty()
+    val teacherAttendance = (teacherAttendanceState as? UiState.Success)?.data.orEmpty()
+    val feeStructures = (feeStructuresState as? UiState.Success)?.data.orEmpty()
+    val feePayments = (feePaymentsState as? UiState.Success)?.data.orEmpty()
 
     when {
         drawerState.isOpen -> BackHandler { scope.launch { drawerState.close() } }
@@ -426,7 +432,7 @@ fun AuthenticatedShell(
             if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.SUPER_ADMIN)) {
                 add(NavItem(MainTab.TEACHERS, strings.navTeachers, Icons.Filled.School))
             }
-            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER, UserRole.SUPER_ADMIN)) {
+            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER, UserRole.PARENT, UserRole.SUPER_ADMIN)) {
                 add(NavItem(MainTab.ATTENDANCE, strings.navAttendance, Icons.Filled.FactCheck))
             }
             if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.ACCOUNTANT, UserRole.PARENT, UserRole.SUPER_ADMIN)) {
@@ -462,6 +468,7 @@ fun AuthenticatedShell(
             )
             UserRole.PARENT -> listOf(
                 SchoolNavSection.DASHBOARD,
+                SchoolNavSection.ATTENDANCE,
                 SchoolNavSection.FEES,
                 SchoolNavSection.NOTIFICATIONS,
                 SchoolNavSection.PROFILE
@@ -1109,29 +1116,126 @@ fun AuthenticatedShell(
                                         }
 
                                     SchoolNavSection.ATTENDANCE -> {
-                                        AttendanceScreen(
+                                        Phase4AttendanceScreen(
                                             isHindi = isHindi,
+                                            activeRole = activeRole,
+                                            actorUid = viewModel.actorUid,
+                                            actorName = userDisplayName,
+                                            school = school,
                                             todayDateKey = viewModel.todayDateKey,
+                                            isBusy = isBusy,
                                             students = students,
+                                            teachers = teachers,
+                                            academicYears = academicYears,
+                                            classes = classesList,
+                                            sections = sectionsList,
+                                            teacherClassAssignments = teacherClassAssignments,
                                             attendance = attendance,
-                                            markedByName = userDisplayName,
-                                            onMarkAttendance = { student, date, status, marker ->
-                                                viewModel.markAttendance(school, student, date, status, marker)
-                                            }
+                                            teacherAttendance = teacherAttendance,
+                                            onSaveBatchStudentAttendance = { entries, dKey, sess, ayId, ayName ->
+                                                viewModel.saveBatchStudentAttendance(
+                                                    school = school,
+                                                    entries = entries,
+                                                    dateKey = dKey,
+                                                    session = sess,
+                                                    academicYearId = ayId,
+                                                    academicYearName = ayName,
+                                                    markedByName = userDisplayName,
+                                                    markedByRole = activeRole,
+                                                    existingRecords = attendance
+                                                )
+                                            },
+                                            onMarkOrCorrectTeacherAttendance = { tch, dKey, st, checkIn, rem, ayId, ayName, existing ->
+                                                viewModel.markOrCorrectTeacherAttendance(
+                                                    school = school,
+                                                    teacher = tch,
+                                                    dateKey = dKey,
+                                                    status = st,
+                                                    checkInTime = checkIn,
+                                                    remarks = rem,
+                                                    academicYearId = ayId,
+                                                    academicYearName = ayName,
+                                                    actorName = userDisplayName,
+                                                    actorRole = activeRole,
+                                                    existingRecord = existing
+                                                )
+                                            },
+                                            onNotify = viewModel::emitSnackbar
                                         )
                                     }
 
                                     SchoolNavSection.FEES -> {
-                                        FeesScreen(
+                                        Phase4FeesScreen(
                                             isHindi = isHindi,
                                             activeRole = activeRole,
+                                            actorName = userDisplayName,
+                                            school = school,
+                                            todayDateKey = viewModel.todayDateKey,
+                                            isBusy = isBusy,
                                             students = students,
+                                            academicYears = academicYears,
+                                            classes = classesList,
+                                            feeStructures = feeStructures,
                                             fees = fees,
-                                            onCreateFeeInvoice = { stu, title, amt, disc, late, due ->
-                                                viewModel.createFeeInvoice(school, stu, title, amt, disc, late, due)
+                                            feePayments = feePayments,
+                                            onSaveFeeStructure = { ed, name, cat, customCat, amt, freq, cId, cName, ayId, ayName, due, desc, act ->
+                                                viewModel.saveFeeStructure(
+                                                    school = school,
+                                                    actorRole = activeRole,
+                                                    editingStructure = ed,
+                                                    name = name,
+                                                    category = cat,
+                                                    customCategoryName = customCat,
+                                                    amountInr = amt,
+                                                    frequency = freq,
+                                                    applicableClassId = cId,
+                                                    applicableClassName = cName,
+                                                    academicYearId = ayId,
+                                                    academicYearName = ayName,
+                                                    dueDate = due,
+                                                    description = desc,
+                                                    active = act,
+                                                    actorName = userDisplayName
+                                                )
                                             },
-                                            onSubmitPaymentRef = { fee, method, ref -> viewModel.submitPaymentReference(school, fee, method, ref) },
-                                            onVerifyAndMarkPaid = { fee, method, ref -> viewModel.verifyAndMarkFeePaid(school, fee, method, ref) }
+                                            onAssignFeesToStudents = { targets, title, cat, customCat, amt, disc, late, due, ayId, ayName, structId ->
+                                                viewModel.assignFeesToStudents(
+                                                    school = school,
+                                                    actorRole = activeRole,
+                                                    targetStudents = targets,
+                                                    title = title,
+                                                    category = cat,
+                                                    customCategory = customCat,
+                                                    amountInr = amt,
+                                                    discountInr = disc,
+                                                    lateFeeInr = late,
+                                                    dueDate = due,
+                                                    academicYearId = ayId,
+                                                    academicYearName = ayName,
+                                                    feeStructureId = structId,
+                                                    existingFees = fees
+                                                )
+                                            },
+                                            onRecordPaymentAndIssueReceipt = { fee, stu, amt, pDate, method, customM, ref, rem, onIssued ->
+                                                viewModel.recordFeePaymentAndIssueReceipt(
+                                                    school = school,
+                                                    actorRole = activeRole,
+                                                    fee = fee,
+                                                    student = stu,
+                                                    amountPaidInr = amt,
+                                                    paymentDate = pDate,
+                                                    paymentMethod = method,
+                                                    customMethodName = customM,
+                                                    referenceNumber = ref,
+                                                    remarks = rem,
+                                                    recordedByName = userDisplayName,
+                                                    onReceiptIssued = onIssued
+                                                )
+                                            },
+                                            onSubmitPaymentRef = { fee, method, ref ->
+                                                viewModel.submitPaymentReference(school, fee, method, ref)
+                                            },
+                                            onNotify = viewModel::emitSnackbar
                                         )
                                     }
 

@@ -227,3 +227,155 @@ test("Cross-School Isolation: School A owner/teacher/parent cannot read or write
   // Verified Super Admin can inspect platform analytics
   await assertSucceeds(superDb.collection("schools").get());
 });
+
+test("Phase 4A Web SDK Rules: Batch Student Attendance, Teacher Attendance RBAC, Partial Fees & Immutable Receipts", async () => {
+  await seedTwoSchools();
+  const ACCOUNTANT_A = "accountant_school_a";
+  const ts = past(5000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("schools").doc("school_a").update({
+      memberUids: [OWNER_A, TEACHER_A, PARENT_A, ACCOUNTANT_A],
+    });
+    await db.collection("schools").doc("school_a").collection("members").doc(ACCOUNTANT_A).set({
+      schoolId: "school_a",
+      schoolOwnerId: OWNER_A,
+      memberUid: ACCOUNTANT_A,
+      displayName: "Accountant A",
+      email: "acc@a.in",
+      role: "ACCOUNTANT",
+      status: "ACTIVE",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_A, { email: "owner@a.in", email_verified: true }).firestore();
+  const teacherDb = testEnv.authenticatedContext(TEACHER_A, { email: "teacher@a.in", email_verified: true }).firestore();
+  const accDb = testEnv.authenticatedContext(ACCOUNTANT_A, { email: "acc@a.in", email_verified: true }).firestore();
+  const parentDb = testEnv.authenticatedContext(PARENT_A, { email: "parent@a.in", email_verified: true }).firestore();
+
+  // Teacher marks student attendance with LEAVE & MORNING session
+  await assertSucceeds(
+    teacherDb.collection("schools").doc("school_a").collection("attendance").doc("stu_a1_ay2026_2026-11-26_MORNING").set({
+      schoolId: "school_a",
+      schoolOwnerId: OWNER_A,
+      accessibleUids: [OWNER_A, TEACHER_A],
+      parentUid: PARENT_A,
+      parentUids: [PARENT_A],
+      studentId: "stu_a1",
+      studentName: "Aarav Deshmukh",
+      className: "Class 8",
+      section: "A",
+      dateKey: "2026-11-26",
+      session: "MORNING",
+      status: "LEAVE",
+      markedByUid: TEACHER_A,
+      markedByName: "Teacher A",
+      markedByRole: "TEACHER",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Owner marks teacher attendance; Teacher reads own only and cannot update
+  await assertSucceeds(
+    ownerDb.collection("schools").doc("school_a").collection("teacher_attendance").doc("tch_a_2026-11-26").set({
+      schoolId: "school_a",
+      schoolOwnerId: OWNER_A,
+      teacherId: "tch_a",
+      teacherUid: TEACHER_A,
+      teacherName: "Teacher A",
+      dateKey: "2026-11-26",
+      status: "PRESENT",
+      checkInTime: "08:20",
+      markedByUid: OWNER_A,
+      markedByName: "Owner A",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("schools").doc("school_a").collection("teacher_attendance").doc("tch_a_2026-11-26").get()
+  );
+  await assertFails(
+    teacherDb.collection("schools").doc("school_a").collection("teacher_attendance").doc("tch_a_2026-11-26").update({
+      status: "LATE",
+      updatedAt: past(1000),
+    })
+  );
+
+  // Accountant creates fee structure, invoice, partial payment & immutable receipt
+  await assertSucceeds(
+    accDb.collection("schools").doc("school_a").collection("fee_structures").doc("fs_1").set({
+      schoolId: "school_a",
+      schoolOwnerId: OWNER_A,
+      academicYearId: "ay_2026",
+      academicYear: "2026-27",
+      name: "Lab Fee",
+      category: "LAB",
+      amountInr: 3000,
+      frequency: "TERM",
+      applicableClassId: "cls_8",
+      applicableClassName: "Class 8",
+      active: true,
+      createdByUid: ACCOUNTANT_A,
+      createdByName: "Accountant A",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    accDb.collection("schools").doc("school_a").collection("fees").doc("fee_a1").set({
+      schoolId: "school_a",
+      schoolOwnerId: OWNER_A,
+      accessibleUids: [OWNER_A, ACCOUNTANT_A],
+      parentUid: PARENT_A,
+      parentUids: [PARENT_A],
+      studentId: "stu_a1",
+      studentName: "Aarav Deshmukh",
+      className: "Class 8",
+      section: "A",
+      title: "Lab Fee",
+      amountInr: 3000,
+      discountInr: 0,
+      lateFeeInr: 0,
+      paidAmountInr: 1500,
+      dueDate: "2026-12-10",
+      status: "PARTIAL",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    accDb.collection("schools").doc("school_a").collection("fee_payments").doc("pay_a1").set({
+      schoolId: "school_a",
+      schoolOwnerId: OWNER_A,
+      accessibleUids: [OWNER_A, ACCOUNTANT_A],
+      parentUid: PARENT_A,
+      parentUids: [PARENT_A],
+      feeId: "fee_a1",
+      feeTitle: "Lab Fee",
+      studentId: "stu_a1",
+      studentName: "Aarav Deshmukh",
+      className: "Class 8",
+      receiptNumber: "RCP-261126-222222",
+      totalInvoiceAmountInr: 3000,
+      amountPaidInr: 1500,
+      remainingBalanceInr: 1500,
+      paymentDate: "2026-11-26",
+      paymentMethod: "UPI",
+      recordedByUid: ACCOUNTANT_A,
+      recordedByName: "Accountant A",
+      schoolName: "School SCHA101",
+      createdAt: ts,
+    })
+  );
+
+  // Parent reads linked attendance, fee & receipt; cannot mutate fee_payments
+  await assertSucceeds(parentDb.collection("schools").doc("school_a").collection("attendance").doc("stu_a1_ay2026_2026-11-26_MORNING").get());
+  await assertSucceeds(parentDb.collection("schools").doc("school_a").collection("fees").doc("fee_a1").get());
+  await assertSucceeds(parentDb.collection("schools").doc("school_a").collection("fee_payments").doc("pay_a1").get());
+  await assertFails(accDb.collection("schools").doc("school_a").collection("fee_payments").doc("pay_a1").update({ amountPaidInr: 2000 }));
+});
+

@@ -9,17 +9,24 @@ import com.example.data.model.AttendanceStatus
 import com.example.data.model.AuditLog
 import com.example.data.model.BillingCycle
 import com.example.data.model.ClassSection
+import com.example.data.model.AttendanceSession
+import com.example.data.model.FeeCategory
+import com.example.data.model.FeeFrequency
+import com.example.data.model.FeePaymentRecord
 import com.example.data.model.FeeRecord
 import com.example.data.model.FeeStatus
+import com.example.data.model.FeeStructure
 import com.example.data.model.IdCardRecord
 import com.example.data.model.MembershipStatus
 import com.example.data.model.NotificationCategory
 import com.example.data.model.ParentLinkStatus
 import com.example.data.model.ParentProfile
 import com.example.data.model.ParentStudentLink
+import com.example.data.model.PaymentMethodType
 import com.example.data.model.PendingAuthAction
 import com.example.data.model.PersonDocument
 import com.example.data.model.Phase3Permissions
+import com.example.data.model.Phase4Permissions
 import com.example.data.model.SavedSchoolTenant
 import com.example.data.model.School
 import com.example.data.model.SchoolClass
@@ -39,6 +46,7 @@ import com.example.data.model.SubscriptionStatus
 import com.example.data.model.SuperAdminSection
 import com.example.data.model.SupportTicket
 import com.example.data.model.Teacher
+import com.example.data.model.TeacherAttendanceRecord
 import com.example.data.model.TeacherClassAssignment
 import com.example.data.model.TeacherSubjectAssignment
 import com.example.data.model.TenantAuthValidator
@@ -50,6 +58,7 @@ import com.example.data.preferences.AppSettings
 import com.example.data.preferences.UserPreferences
 import com.example.data.repository.EduNexRepository
 import com.example.data.repository.Phase3Repository
+import com.example.data.repository.Phase4Repository
 import com.example.localization.AppLanguage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -94,7 +103,8 @@ class EduNexViewModel(
     private val repository: EduNexRepository,
     private val preferences: UserPreferences,
     private val currentUserId: String,
-    private val phase3Repo: Phase3Repository = Phase3Repository(repository.firestoreInstance())
+    private val phase3Repo: Phase3Repository = Phase3Repository(repository.firestoreInstance()),
+    private val phase4Repo: Phase4Repository = Phase4Repository(repository.firestoreInstance(), repository.authInstance())
 ) : ViewModel() {
 
     private companion object {
@@ -102,6 +112,7 @@ class EduNexViewModel(
         const val STOP_TIMEOUT_MILLIS = 5000L
     }
 
+    val actorUid: String get() = currentUserId
     val isSuperAdminAccount: Boolean = repository.isVerifiedSuperAdmin()
     val todayDateKey: String = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
 
@@ -386,9 +397,32 @@ class EduNexViewModel(
         }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
 
     val attendanceState: StateFlow<UiState<List<AttendanceRecord>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4Repo.observeStudentAttendanceForRole(schoolId, currentUserId, role)
+                .toUiStateFlow("Failed to load attendance")
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val teacherAttendanceState: StateFlow<UiState<List<TeacherAttendanceRecord>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4Repo.observeTeacherAttendanceForRole(schoolId, currentUserId, role)
+                .toUiStateFlow("Failed to load teacher attendance")
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val feeStructuresState: StateFlow<UiState<List<FeeStructure>>> =
         activeSchoolIdFlow.flatMapLatest { schoolId ->
             if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
-            else repository.observeAttendance(schoolId, currentUserId).toUiStateFlow("Failed to load attendance")
+            else phase4Repo.observeFeeStructures(schoolId)
+                .toUiStateFlow("Failed to load fee structures")
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -396,9 +430,21 @@ class EduNexViewModel(
         )
 
     val feesState: StateFlow<UiState<List<FeeRecord>>> =
-        activeSchoolIdFlow.flatMapLatest { schoolId ->
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
             if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
-            else repository.observeFees(schoolId, currentUserId).toUiStateFlow("Failed to load fees")
+            else phase4Repo.observeFeesForRole(schoolId, currentUserId, role)
+                .toUiStateFlow("Failed to load fees")
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val feePaymentsState: StateFlow<UiState<List<FeePaymentRecord>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4Repo.observeFeePaymentsForRole(schoolId, currentUserId, role)
+                .toUiStateFlow("Failed to load payment receipts")
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -1467,6 +1513,178 @@ class EduNexViewModel(
                 _snackbarEvents.tryEmit("ID Card issued: $serial")
                 onIssued(serial)
             }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to record ID card") }
+        }
+    }
+
+    // ==================== PHASE 4A ACTIONS ====================
+
+    fun saveBatchStudentAttendance(
+        school: School,
+        entries: List<Triple<Student, AttendanceStatus, String?>>,
+        dateKey: String,
+        session: AttendanceSession,
+        academicYearId: String,
+        academicYearName: String,
+        markedByName: String,
+        markedByRole: UserRole,
+        existingRecords: List<AttendanceRecord>
+    ) {
+        viewModelScope.launch {
+            if (!Phase4Permissions.canMarkStudentAttendance(markedByRole)) {
+                _snackbarEvents.tryEmit("Unauthorized to mark student attendance")
+                return@launch
+            }
+            _isBusy.value = true
+            phase4Repo.saveBatchStudentAttendance(
+                school, entries, dateKey, session, academicYearId,
+                academicYearName, markedByName, markedByRole, existingRecords
+            ).onSuccess { count ->
+                _snackbarEvents.tryEmit("Saved attendance for $count student(s) on $dateKey")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Failed to save attendance batch")
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun markOrCorrectTeacherAttendance(
+        school: School,
+        teacher: Teacher,
+        dateKey: String,
+        status: AttendanceStatus,
+        checkInTime: String?,
+        remarks: String?,
+        academicYearId: String,
+        academicYearName: String,
+        actorName: String,
+        actorRole: UserRole,
+        existingRecord: TeacherAttendanceRecord?
+    ) {
+        viewModelScope.launch {
+            if (!Phase4Permissions.canManageTeacherAttendance(actorRole)) {
+                _snackbarEvents.tryEmit("Only authorized school admins can mark or correct teacher attendance")
+                return@launch
+            }
+            _isBusy.value = true
+            phase4Repo.markOrCorrectTeacherAttendance(
+                school, teacher, dateKey, status, checkInTime,
+                remarks, academicYearId, academicYearName, actorName, existingRecord
+            ).onSuccess {
+                _snackbarEvents.tryEmit("${teacher.fullName}: ${status.name} ($dateKey)")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Failed to mark teacher attendance")
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveFeeStructure(
+        school: School,
+        actorRole: UserRole,
+        editingStructure: FeeStructure?,
+        name: String,
+        category: FeeCategory,
+        customCategoryName: String?,
+        amountInr: Long,
+        frequency: FeeFrequency,
+        applicableClassId: String,
+        applicableClassName: String,
+        academicYearId: String,
+        academicYearName: String,
+        dueDate: String?,
+        description: String?,
+        active: Boolean,
+        actorName: String
+    ) {
+        viewModelScope.launch {
+            if (!Phase4Permissions.canManageFees(actorRole)) {
+                _snackbarEvents.tryEmit("Unauthorized to manage fee structures")
+                return@launch
+            }
+            _isBusy.value = true
+            phase4Repo.saveFeeStructure(
+                school, editingStructure, name, category, customCategoryName,
+                amountInr, frequency, applicableClassId, applicableClassName,
+                academicYearId, academicYearName, dueDate, description, active, actorName
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Fee structure '$name' saved")
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Failed to save fee structure")
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun assignFeesToStudents(
+        school: School,
+        actorRole: UserRole,
+        targetStudents: List<Student>,
+        title: String,
+        category: FeeCategory,
+        customCategory: String?,
+        amountInr: Long,
+        discountInr: Long,
+        lateFeeInr: Long,
+        dueDate: String,
+        academicYearId: String,
+        academicYearName: String,
+        feeStructureId: String?,
+        existingFees: List<FeeRecord>
+    ) {
+        viewModelScope.launch {
+            if (!Phase4Permissions.canManageFees(actorRole)) {
+                _snackbarEvents.tryEmit("Unauthorized to assign fees")
+                return@launch
+            }
+            _isBusy.value = true
+            phase4Repo.assignFeesToStudents(
+                school, targetStudents, title, category, customCategory,
+                amountInr, discountInr, lateFeeInr, dueDate, academicYearId,
+                academicYearName, feeStructureId, existingFees
+            ).onSuccess { outcome ->
+                val msg = if (outcome.skippedDuplicateCount > 0) {
+                    "Assigned ${outcome.createdCount} invoice(s); skipped ${outcome.skippedDuplicateCount} duplicate(s)"
+                } else {
+                    "Assigned ${outcome.createdCount} fee invoice(s)"
+                }
+                _snackbarEvents.tryEmit(msg)
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Fee assignment failed")
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun recordFeePaymentAndIssueReceipt(
+        school: School,
+        actorRole: UserRole,
+        fee: FeeRecord,
+        student: Student?,
+        amountPaidInr: Long,
+        paymentDate: String,
+        paymentMethod: PaymentMethodType,
+        customMethodName: String?,
+        referenceNumber: String?,
+        remarks: String?,
+        recordedByName: String,
+        onReceiptIssued: (FeePaymentRecord) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            if (!Phase4Permissions.canManageFees(actorRole)) {
+                _snackbarEvents.tryEmit("Unauthorized to record fee payments")
+                return@launch
+            }
+            _isBusy.value = true
+            phase4Repo.recordFeePaymentAndIssueReceipt(
+                school, fee, student, amountPaidInr, paymentDate,
+                paymentMethod, customMethodName, referenceNumber, remarks, recordedByName
+            ).onSuccess { payment ->
+                _snackbarEvents.tryEmit("Receipt ${payment.receiptNumber} issued (₹${payment.amountPaidInr})")
+                onReceiptIssued(payment)
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Failed to record payment")
+            }
+            _isBusy.value = false
         }
     }
 }
