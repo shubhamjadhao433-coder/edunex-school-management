@@ -64,10 +64,7 @@ class Phase4Repository(
         val col = db.collection("schools").document(schoolId).collection("attendance")
         val query = when (role) {
             UserRole.PARENT -> col.whereArrayContains("parentUids", uid)
-            UserRole.STUDENT -> {
-                emitAll(flowOf(emptyList()))
-                return@flow
-            }
+            UserRole.STUDENT -> col.whereEqualTo("studentUid", uid)
             UserRole.SUPER_ADMIN, UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER -> col
             else -> col.whereArrayContains("accessibleUids", uid)
         }
@@ -121,6 +118,7 @@ class Phase4Repository(
         val query = when (role) {
             UserRole.SUPER_ADMIN, UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.ACCOUNTANT -> col
             UserRole.PARENT -> col.whereArrayContains("parentUids", uid)
+            UserRole.STUDENT -> col.whereEqualTo("studentUid", uid)
             else -> {
                 emitAll(flowOf(emptyList()))
                 return@flow
@@ -142,6 +140,7 @@ class Phase4Repository(
         val query = when (role) {
             UserRole.SUPER_ADMIN, UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.ACCOUNTANT -> col
             UserRole.PARENT -> col.whereArrayContains("parentUids", uid)
+            UserRole.STUDENT -> col.whereEqualTo("studentUid", uid)
             else -> {
                 emitAll(flowOf(emptyList()))
                 return@flow
@@ -235,6 +234,7 @@ class Phase4Repository(
                         if (cleanRemark != null) updates["remarks"] = cleanRemark
                         if (academicYearId.isNotBlank()) updates["academicYearId"] = academicYearId
                         if (academicYearName.isNotBlank()) updates["academicYear"] = academicYearName
+                        if (!student.studentUid.isNullOrBlank()) updates["studentUid"] = student.studentUid.take(128)
                         if (parentUids.isNotEmpty()) {
                             updates["parentUids"] = parentUids
                             updates["parentUid"] = parentUids.first()
@@ -263,6 +263,7 @@ class Phase4Repository(
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                         if (cleanRemark != null) payload["remarks"] = cleanRemark
+                        if (!student.studentUid.isNullOrBlank()) payload["studentUid"] = student.studentUid.take(128)
                         if (parentUids.isNotEmpty()) {
                             payload["parentUid"] = parentUids.first()
                             payload["parentUids"] = parentUids
@@ -272,6 +273,27 @@ class Phase4Repository(
                 }
                 batch.commit().await()
             }
+
+            // Emit deduped targeted attendance alerts for ABSENT / LATE statuses
+            entries.filter { (_, st, _) -> st == AttendanceStatus.ABSENT || st == AttendanceStatus.LATE }
+                .forEach { (student, st, _) ->
+                    val parentUids = (student.parentUids + listOfNotNull(student.parentUid)).distinct()
+                    val recipients = (parentUids + listOfNotNull(student.studentUid)).filter { it.isNotBlank() }.distinct()
+                    val targetUids = if (recipients.isNotEmpty()) recipients else listOf(school.ownerId)
+                    val dedupKey = "att_${student.id}_${cleanDate}_${session.name}_${st.name}"
+                    emitTargetedNotificationBestEffort(
+                        school = school,
+                        title = "${st.name} Alert: ${student.fullName}",
+                        message = "${student.fullName} (${student.className}-${student.section}) was marked ${st.name} on $cleanDate (${session.name}).",
+                        category = "ATTENDANCE",
+                        targetRole = if (parentUids.isNotEmpty()) "PARENT" else "STUDENT",
+                        senderName = marker,
+                        targetUids = targetUids,
+                        studentId = student.id,
+                        dedupKey = dedupKey,
+                        deepLinkSection = "ATTENDANCE"
+                    )
+                }
 
             writeAuditLog(
                 school = school,
@@ -538,6 +560,7 @@ class Phase4Repository(
                     )
                     if (!feeStructureId.isNullOrBlank()) payload["feeStructureId"] = feeStructureId.take(128)
                     if (cleanCustomCat != null) payload["customCategory"] = cleanCustomCat
+                    if (!stu.studentUid.isNullOrBlank()) payload["studentUid"] = stu.studentUid.take(128)
                     if (parentUids.isNotEmpty()) {
                         payload["parentUid"] = parentUids.first()
                         payload["parentUids"] = parentUids
@@ -546,6 +569,27 @@ class Phase4Repository(
                     created++
                 }
                 batch.commit().await()
+            }
+
+            toWrite.forEach { (detId, stu) ->
+                val parentUids = (stu.parentUids + listOfNotNull(stu.parentUid)).distinct()
+                val recipients = (parentUids + listOfNotNull(stu.studentUid)).filter { it.isNotBlank() }.distinct()
+                if (recipients.isNotEmpty()) {
+                    val netAmt = (amountInr - discountInr + lateFeeInr).coerceAtLeast(1L)
+                    val dedup = "fee_due_${detId ?: stu.id}_${cleanDue}_${cleanTitle.take(24)}"
+                    emitTargetedNotificationBestEffort(
+                        school = school,
+                        title = "New Fee Invoice: $cleanTitle",
+                        message = "₹$netAmt due on $cleanDue for ${stu.fullName}.",
+                        category = "FEE_ALERT",
+                        targetRole = if (parentUids.isNotEmpty()) "PARENT" else "STUDENT",
+                        senderName = actorNameFallback(),
+                        targetUids = recipients,
+                        studentId = stu.id,
+                        dedupKey = dedup,
+                        deepLinkSection = "FEES"
+                    )
+                }
             }
 
             if (created > 0) {
@@ -563,7 +607,7 @@ class Phase4Repository(
         }
     }
 
-    // ==================== PARTIAL / FULL FEE PAYMENTS & IMMUTABLE RECEIPTS ====================
+    // ==================== PARTIAL / FULL FEE PAYMENTS & ATOMIC TRANSACTION RECEIPTS ====================
 
     suspend fun recordFeePaymentAndIssueReceipt(
         school: School,
@@ -575,104 +619,122 @@ class Phase4Repository(
         customMethodName: String?,
         referenceNumber: String?,
         remarks: String?,
-        recordedByName: String
+        recordedByName: String,
+        clientRequestId: String? = null
     ): Result<FeePaymentRecord> {
         return try {
             val uid = requireUid()
-            val feeRef = db.collection("schools").document(school.id).collection("fees").document(fee.id)
-            val snap = feeRef.get().await()
-            val latestFee = snap.toObject(FeeRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE) ?: fee
-            require(latestFee.status != FeeStatus.PAID.name) { "This fee invoice is already marked PAID." }
-
-            val netPayable = latestFee.netPayableInr
-            val existingPaid = latestFee.effectivePaidAmountInr
-            val currentRemaining = (netPayable - existingPaid).coerceAtLeast(0L)
-            val validationError = Phase4Validator.validatePaymentAmount(amountPaidInr, currentRemaining)
-            require(validationError == null) { validationError ?: "Invalid payment amount." }
-
             val cleanDate = paymentDate.trim()
             require(cleanDate.length in 8..20) { "Valid payment date is required (YYYY-MM-DD)." }
+            require(amountPaidInr > 0L) { "Payment amount must be greater than ₹0." }
 
-            val newPaidTotal = existingPaid + amountPaidInr
-            val newRemaining = (netPayable - newPaidTotal).coerceAtLeast(0L)
-            val newStatus = if (newRemaining == 0L) FeeStatus.PAID else FeeStatus.PARTIAL
-            val receiptNumber = Phase4Validator.generateReceiptNumber(cleanDate)
+            val schoolDoc = db.collection("schools").document(school.id)
+            val feeRef = schoolDoc.collection("fees").document(fee.id)
+            val cleanReqId = clientRequestId?.trim()?.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")?.takeIf { it.length >= 6 }?.take(120)
+            val paymentRef = if (cleanReqId != null) {
+                schoolDoc.collection("fee_payments").document(cleanReqId)
+            } else {
+                schoolDoc.collection("fee_payments").document()
+            }
+
             val cleanCollector = recordedByName.trim().take(80).ifEmpty { actorNameFallback().take(80) }
-            val cleanRef = referenceNumber?.trim()?.take(80)?.takeIf { it.isNotEmpty() } ?: latestFee.paymentReference
             val cleanRemarks = remarks?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
             val cleanCustomMethod = if (paymentMethod == PaymentMethodType.OTHER) {
                 customMethodName?.trim()?.take(50)?.takeIf { it.isNotEmpty() }
             } else null
 
-            val parentUids = (latestFee.parentUids + listOfNotNull(latestFee.parentUid) + (student?.parentUids.orEmpty()) + listOfNotNull(student?.parentUid))
-                .distinct()
-                .take(10)
-            val accessible = (latestFee.accessibleUids + staffAccessibleUids(school, uid)).distinct().take(50)
+            val issuedRecord = db.runTransaction { tx ->
+                // Idempotent replay check when deterministic clientRequestId is provided
+                if (cleanReqId != null) {
+                    val existingPaymentSnap = tx.get(paymentRef)
+                    if (existingPaymentSnap.exists()) {
+                        return@runTransaction existingPaymentSnap.toObject(
+                            FeePaymentRecord::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        ) ?: throw IllegalStateException("Duplicate payment request already processed.")
+                    }
+                }
 
-            val paymentRef = db.collection("schools").document(school.id).collection("fee_payments").document()
-            val admissionNo = student?.admissionNo ?: ""
-            val sectionName = latestFee.section.ifBlank { student?.section ?: "" }
-            val academicYearId = latestFee.academicYearId.ifBlank { student?.academicYearId ?: "" }
-            val academicYear = latestFee.academicYear.ifBlank { student?.academicYear ?: school.academicYear }
+                val snap = tx.get(feeRef)
+                require(snap.exists()) { "Fee invoice no longer exists." }
+                val latestFee = snap.toObject(FeeRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: throw IllegalStateException("Could not read fee invoice.")
+                require(latestFee.status != FeeStatus.PAID.name) { "This fee invoice is already marked PAID." }
 
-            val batch = db.batch()
-            val feeUpdates = mutableMapOf<String, Any>(
-                "paidAmountInr" to newPaidTotal,
-                "status" to newStatus.name,
-                "lastPaymentDate" to cleanDate,
-                "receiptNumber" to receiptNumber,
-                "paymentMethod" to paymentMethod.name,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (!cleanRef.isNullOrBlank()) feeUpdates["paymentReference"] = cleanRef
-            if (parentUids.isNotEmpty()) {
-                feeUpdates["parentUid"] = parentUids.first()
-                feeUpdates["parentUids"] = parentUids
-            }
-            batch.update(feeRef, feeUpdates)
+                val netPayable = latestFee.netPayableInr
+                val existingPaid = latestFee.effectivePaidAmountInr
+                val currentRemaining = (netPayable - existingPaid).coerceAtLeast(0L)
+                val validationError = Phase4Validator.validatePaymentAmount(amountPaidInr, currentRemaining)
+                require(validationError == null) { validationError ?: "Invalid payment amount." }
 
-            val paymentPayload = mutableMapOf<String, Any>(
-                "schoolId" to school.id,
-                "schoolOwnerId" to school.ownerId,
-                "accessibleUids" to accessible,
-                "feeId" to fee.id,
-                "feeTitle" to latestFee.title.take(80),
-                "category" to latestFee.category.ifBlank { FeeCategory.TUITION.name }.take(40),
-                "studentId" to latestFee.studentId,
-                "studentName" to latestFee.studentName.take(80),
-                "admissionNo" to admissionNo.take(40),
-                "className" to latestFee.className.take(40),
-                "section" to sectionName.take(20),
-                "academicYearId" to academicYearId.take(128),
-                "academicYear" to academicYear.take(40),
-                "receiptNumber" to receiptNumber,
-                "totalInvoiceAmountInr" to netPayable,
-                "amountPaidInr" to amountPaidInr,
-                "remainingBalanceInr" to newRemaining,
-                "paymentDate" to cleanDate,
-                "paymentMethod" to paymentMethod.name,
-                "recordedByUid" to uid,
-                "recordedByName" to cleanCollector,
-                "schoolName" to school.schoolName.take(120),
-                "createdAt" to FieldValue.serverTimestamp()
-            )
-            if (cleanCustomMethod != null) paymentPayload["customMethodName"] = cleanCustomMethod
-            if (!cleanRef.isNullOrBlank()) paymentPayload["referenceNumber"] = cleanRef
-            if (cleanRemarks != null) paymentPayload["remarks"] = cleanRemarks
-            if (parentUids.isNotEmpty()) {
-                paymentPayload["parentUid"] = parentUids.first()
-                paymentPayload["parentUids"] = parentUids
-            }
-            batch.set(paymentRef, paymentPayload)
-            batch.commit().await()
+                val newPaidTotal = existingPaid + amountPaidInr
+                val newRemaining = (netPayable - newPaidTotal).coerceAtLeast(0L)
+                val newStatus = if (newRemaining == 0L) FeeStatus.PAID else FeeStatus.PARTIAL
+                val receiptNumber = Phase4Validator.generateReceiptNumber(cleanDate)
+                val cleanRef = referenceNumber?.trim()?.take(80)?.takeIf { it.isNotEmpty() } ?: latestFee.paymentReference
 
-            writeAuditLog(
-                school = school,
-                action = "FEE_PAYMENT_RECORDED",
-                details = "Receipt $receiptNumber • ₹$amountPaidInr paid by ${latestFee.studentName} (${newStatus.name}, balance ₹$newRemaining)"
-            )
+                val parentUids = (latestFee.parentUids + listOfNotNull(latestFee.parentUid) + (student?.parentUids.orEmpty()) + listOfNotNull(student?.parentUid))
+                    .distinct()
+                    .take(10)
+                val resolvedStudentUid = latestFee.studentUid?.takeIf { it.isNotBlank() } ?: student?.studentUid?.takeIf { it.isNotBlank() }
+                val accessible = (latestFee.accessibleUids + staffAccessibleUids(school, uid) + listOfNotNull(resolvedStudentUid)).distinct().take(50)
 
-            Result.success(
+                val admissionNo = student?.admissionNo ?: ""
+                val sectionName = latestFee.section.ifBlank { student?.section ?: "" }
+                val academicYearId = latestFee.academicYearId.ifBlank { student?.academicYearId ?: "" }
+                val academicYear = latestFee.academicYear.ifBlank { student?.academicYear ?: school.academicYear }
+
+                val feeUpdates = mutableMapOf<String, Any>(
+                    "paidAmountInr" to newPaidTotal,
+                    "status" to newStatus.name,
+                    "lastPaymentDate" to cleanDate,
+                    "receiptNumber" to receiptNumber,
+                    "paymentMethod" to paymentMethod.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!cleanRef.isNullOrBlank()) feeUpdates["paymentReference"] = cleanRef
+                if (!resolvedStudentUid.isNullOrBlank()) feeUpdates["studentUid"] = resolvedStudentUid.take(128)
+                if (parentUids.isNotEmpty()) {
+                    feeUpdates["parentUid"] = parentUids.first()
+                    feeUpdates["parentUids"] = parentUids
+                }
+                tx.update(feeRef, feeUpdates)
+
+                val paymentPayload = mutableMapOf<String, Any>(
+                    "schoolId" to school.id,
+                    "schoolOwnerId" to school.ownerId,
+                    "accessibleUids" to accessible,
+                    "feeId" to fee.id,
+                    "feeTitle" to latestFee.title.take(80),
+                    "category" to latestFee.category.ifBlank { FeeCategory.TUITION.name }.take(40),
+                    "studentId" to latestFee.studentId,
+                    "studentName" to latestFee.studentName.take(80),
+                    "admissionNo" to admissionNo.take(40),
+                    "className" to latestFee.className.take(40),
+                    "section" to sectionName.take(20),
+                    "academicYearId" to academicYearId.take(128),
+                    "academicYear" to academicYear.take(40),
+                    "receiptNumber" to receiptNumber,
+                    "totalInvoiceAmountInr" to netPayable,
+                    "amountPaidInr" to amountPaidInr,
+                    "remainingBalanceInr" to newRemaining,
+                    "paymentDate" to cleanDate,
+                    "paymentMethod" to paymentMethod.name,
+                    "recordedByUid" to uid,
+                    "recordedByName" to cleanCollector,
+                    "schoolName" to school.schoolName.take(120),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanCustomMethod != null) paymentPayload["customMethodName"] = cleanCustomMethod
+                if (!cleanRef.isNullOrBlank()) paymentPayload["referenceNumber"] = cleanRef
+                if (cleanRemarks != null) paymentPayload["remarks"] = cleanRemarks
+                if (!resolvedStudentUid.isNullOrBlank()) paymentPayload["studentUid"] = resolvedStudentUid.take(128)
+                if (parentUids.isNotEmpty()) {
+                    paymentPayload["parentUid"] = parentUids.first()
+                    paymentPayload["parentUids"] = parentUids
+                }
+                tx.set(paymentRef, paymentPayload)
+
                 FeePaymentRecord(
                     id = paymentRef.id,
                     schoolId = school.id,
@@ -701,13 +763,112 @@ class Phase4Repository(
                     recordedByName = cleanCollector,
                     schoolName = school.schoolName,
                     parentUid = parentUids.firstOrNull(),
-                    parentUids = parentUids
+                    parentUids = parentUids,
+                    studentUid = resolvedStudentUid
                 )
+            }.await()
+
+            writeAuditLog(
+                school = school,
+                action = "FEE_PAYMENT_RECORDED",
+                details = "Receipt ${issuedRecord.receiptNumber} • ₹${issuedRecord.amountPaidInr} paid by ${issuedRecord.studentName} (balance ₹${issuedRecord.remainingBalanceInr})"
             )
+
+            val recipients = (issuedRecord.parentUids + listOfNotNull(issuedRecord.studentUid)).filter { it.isNotBlank() }.distinct()
+            if (recipients.isNotEmpty()) {
+                emitTargetedNotificationBestEffort(
+                    school = school,
+                    title = "Fee Receipt ${issuedRecord.receiptNumber}",
+                    message = "₹${issuedRecord.amountPaidInr} received for ${issuedRecord.studentName} (${issuedRecord.feeTitle}). Balance: ₹${issuedRecord.remainingBalanceInr}.",
+                    category = "FEE_ALERT",
+                    targetRole = if (issuedRecord.parentUids.isNotEmpty()) "PARENT" else "STUDENT",
+                    senderName = cleanCollector,
+                    targetUids = recipients,
+                    studentId = issuedRecord.studentId,
+                    dedupKey = "fee_rcp_${issuedRecord.id}",
+                    deepLinkSection = "FEES"
+                )
+            }
+
+            Result.success(issuedRecord)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    suspend fun syncOverdueFeeReminders(
+        school: School,
+        fees: List<FeeRecord>,
+        todayDateKey: String
+    ): Int {
+        val overdue = fees.filter { Phase4Validator.isInvoiceOverdue(it, todayDateKey) }
+        var sent = 0
+        overdue.forEach { fee ->
+            val recipients = (fee.parentUids + listOfNotNull(fee.parentUid) + listOfNotNull(fee.studentUid))
+                .filter { it.isNotBlank() }.distinct()
+            if (recipients.isNotEmpty()) {
+                val monthKey = todayDateKey.take(7)
+                val dedupKey = "fee_overdue_${fee.id}_$monthKey"
+                val created = emitTargetedNotificationBestEffort(
+                    school = school,
+                    title = "Overdue Fee Reminder: ${fee.title}",
+                    message = "₹${fee.pendingAmountInr} pending for ${fee.studentName} (Due ${fee.dueDate}). Please pay or submit reference.",
+                    category = "FEE_ALERT",
+                    targetRole = if (fee.parentUids.isNotEmpty() || !fee.parentUid.isNullOrBlank()) "PARENT" else "STUDENT",
+                    senderName = school.schoolName,
+                    targetUids = recipients,
+                    studentId = fee.studentId,
+                    dedupKey = dedupKey,
+                    deepLinkSection = "FEES"
+                )
+                if (created) sent++
+            }
+        }
+        return sent
+    }
+
+    private suspend fun emitTargetedNotificationBestEffort(
+        school: School,
+        title: String,
+        message: String,
+        category: String,
+        targetRole: String,
+        senderName: String,
+        targetUids: List<String>,
+        studentId: String,
+        dedupKey: String,
+        deepLinkSection: String
+    ): Boolean {
+        return try {
+            val safeId = dedupKey.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
+            val docRef = db.collection("schools").document(school.id).collection("notifications").document(safeId)
+            if (docRef.get().await().exists()) return false
+            val cleanTargetUids = targetUids.filter { it.isNotBlank() }.distinct().take(50)
+            val accessible = (listOf(school.ownerId) + cleanTargetUids).distinct().take(50)
+            val payload = mutableMapOf<String, Any>(
+                "schoolId" to school.id,
+                "schoolOwnerId" to school.ownerId,
+                "accessibleUids" to accessible,
+                "title" to title.trim().take(100),
+                "message" to message.trim().take(500),
+                "category" to category,
+                "targetRole" to targetRole,
+                "senderName" to senderName.trim().take(80).ifEmpty { school.schoolName.take(80) },
+                "targetUids" to cleanTargetUids,
+                "studentId" to studentId.take(128),
+                "dedupKey" to dedupKey.take(160),
+                "deepLinkSection" to deepLinkSection.take(40),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
         }
     }
 }

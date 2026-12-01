@@ -15,6 +15,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  QrCode,
   Search,
   Settings,
   ShieldCheck,
@@ -33,6 +34,8 @@ export interface LayoutShellProps {
   onToggleLang: () => void;
   darkMode: boolean;
   onToggleDark: () => void;
+  userUid?: string | null;
+  myStudentId?: string | null;
   userEmail: string | null;
   userName: string | null;
   profile: UserProfile | null;
@@ -55,6 +58,8 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
   onToggleLang,
   darkMode,
   onToggleDark,
+  userUid,
+  myStudentId,
   userEmail,
   userName,
   activeSchool,
@@ -74,45 +79,132 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
 
   const navTo = (to: string) => {
     setDrawerOpen(false);
+    setShowNotifs(false);
     navigate(to);
   };
+
+  const unreadCount = userUid
+    ? notifications.filter((n) => !(n.readByUids || []).includes(userUid)).length
+    : notifications.length;
+
+  const isLeadership = ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL"].includes(activeRole);
+  const isStudent = activeRole === "STUDENT";
+  const isParent = activeRole === "PARENT";
+  const isTeacher = activeRole === "TEACHER";
+  const isAccountant = activeRole === "ACCOUNTANT";
 
   const navItems: { path: string; label: string; icon: React.ReactNode; show: boolean }[] = [
     { path: "/", label: t(lang, "home"), icon: <Home size={18} />, show: true },
     { path: "/dashboard", label: t(lang, "schoolDashboard"), icon: <LayoutDashboard size={18} />, show: true },
     { path: "/dashboard/super-admin", label: t(lang, "superAdmin"), icon: <ShieldCheck size={18} />, show: isSuperAdmin },
-    { path: "/dashboard/students", label: t(lang, "students"), icon: <GraduationCap size={18} />, show: true },
-    { path: "/dashboard/teachers", label: t(lang, "teachers"), icon: <UserCheck size={18} />, show: true },
+    {
+      path: `/dashboard/students/${myStudentId || "me"}`,
+      label: t(lang, "myIdCard"),
+      icon: <QrCode size={18} />,
+      show: isStudent,
+    },
+    {
+      path: "/dashboard/students",
+      label: t(lang, "students"),
+      icon: <GraduationCap size={18} />,
+      show: !isStudent,
+    },
+    {
+      path: "/dashboard/teachers",
+      label: t(lang, "teachers"),
+      icon: <UserCheck size={18} />,
+      show: isLeadership || isAccountant || isTeacher,
+    },
     {
       path: "/dashboard/staff",
       label: t(lang, "staff"),
       icon: <Users size={18} />,
-      show: ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL", "ACCOUNTANT"].includes(activeRole),
+      show: isLeadership || isAccountant,
     },
-    { path: "/dashboard/academics", label: t(lang, "academics"), icon: <BookOpen size={18} />, show: true },
+    {
+      path: "/dashboard/academics",
+      label: t(lang, "academics"),
+      icon: <BookOpen size={18} />,
+      show: isLeadership || isTeacher,
+    },
     {
       path: "/dashboard/parent-linking",
       label: t(lang, "parentLinking"),
       icon: <Link2 size={18} />,
-      show: ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL"].includes(activeRole),
+      show: isLeadership,
     },
     {
       path: "/dashboard/attendance",
       label: t(lang, "attendance"),
       icon: <CalendarCheck size={18} />,
-      show: ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL", "TEACHER", "PARENT"].includes(activeRole),
+      show: isLeadership || isTeacher || isParent || isStudent,
     },
     {
       path: "/dashboard/fees",
       label: t(lang, "fees"),
       icon: <IndianRupee size={18} />,
-      show: ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL", "ACCOUNTANT", "PARENT"].includes(activeRole),
+      show: isLeadership || isAccountant || isParent || isStudent,
     },
     { path: "/dashboard/notifications", label: t(lang, "notifications"), icon: <Bell size={18} />, show: true },
-    { path: "/dashboard/subscription", label: t(lang, "subscription"), icon: <CreditCard size={18} />, show: true },
-    { path: "/dashboard/profile", label: t(lang, "profile"), icon: <Building2 size={18} />, show: true },
-    { path: "/dashboard/settings", label: t(lang, "settings"), icon: <Settings size={18} />, show: true },
+    { path: "/dashboard/subscription", label: t(lang, "subscription"), icon: <CreditCard size={18} />, show: isLeadership },
+    { path: "/dashboard/profile", label: t(lang, "profile"), icon: <Building2 size={18} />, show: isLeadership },
+    { path: "/dashboard/settings", label: t(lang, "settings"), icon: <Settings size={18} />, show: isLeadership },
     { path: "/dashboard/support", label: t(lang, "support"), icon: <HelpCircle size={18} />, show: true },
+  ];
+
+  const mobileTabs = [
+    {
+      path: "/dashboard",
+      label: t(lang, "dashboard"),
+      icon: <LayoutDashboard size={18} />,
+      active: route === "/dashboard" || route === "/dashboard/school-admin",
+      onClick: () => navTo("/dashboard"),
+    },
+    isStudent
+      ? {
+          path: `/dashboard/students/${myStudentId || "me"}`,
+          label: t(lang, "myIdCard"),
+          icon: <QrCode size={18} />,
+          active: route.startsWith("/dashboard/students/"),
+          onClick: () => navTo(`/dashboard/students/${myStudentId || "me"}`),
+        }
+      : {
+          path: "/dashboard/attendance",
+          label: t(lang, "attendance"),
+          icon: <CalendarCheck size={18} />,
+          active: route.startsWith("/dashboard/attendance"),
+          onClick: () => navTo("/dashboard/attendance"),
+        },
+    isStudent
+      ? {
+          path: "/dashboard/attendance",
+          label: t(lang, "attendance"),
+          icon: <CalendarCheck size={18} />,
+          active: route.startsWith("/dashboard/attendance"),
+          onClick: () => navTo("/dashboard/attendance"),
+        }
+      : {
+          path: "/dashboard/fees",
+          label: t(lang, "fees"),
+          icon: <IndianRupee size={18} />,
+          active: route.startsWith("/dashboard/fees"),
+          onClick: () => navTo("/dashboard/fees"),
+        },
+    {
+      path: "/dashboard/notifications",
+      label: t(lang, "notifications"),
+      icon: <Bell size={18} />,
+      badge: unreadCount,
+      active: route.startsWith("/dashboard/notifications"),
+      onClick: () => navTo("/dashboard/notifications"),
+    },
+    {
+      path: "#menu",
+      label: t(lang, "moreMenu"),
+      icon: <Menu size={18} />,
+      active: drawerOpen,
+      onClick: () => setDrawerOpen(true),
+    },
   ];
 
   return (
@@ -250,7 +342,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
               onClick={() => setShowNotifs((v) => !v)}
             >
               <Bell size={15} />
-              <span className="badge badge-primary">{notifications.length}</span>
+              <span className={`badge ${unreadCount > 0 ? "badge-danger" : "badge-primary"}`}>{unreadCount}</span>
             </button>
             <div style={{ position: "relative" }}>
               <button
@@ -311,11 +403,22 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
         {showNotifs && (
           <div className="page-content" style={{ paddingBottom: 0 }}>
             <div className="card">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <strong>{t(lang, "notifications")}</strong>
-                <button type="button" className="btn btn-sm" onClick={() => setShowNotifs(false)}>
-                  <X size={14} />
-                </button>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <strong>
+                  {t(lang, "notifications")} ({unreadCount} {t(lang, "unreadAlerts")})
+                </strong>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => navTo("/dashboard/notifications")}
+                  >
+                    Open Alerts
+                  </button>
+                  <button type="button" className="btn btn-sm" onClick={() => setShowNotifs(false)}>
+                    <X size={14} />
+                  </button>
+                </div>
               </div>
               {notifications.length === 0 ? (
                 <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
@@ -323,12 +426,23 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
                 </p>
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
-                  {notifications.slice(0, 5).map((n) => (
-                    <div key={n.id} style={{ padding: 10, borderRadius: 10, background: "var(--surface-alt)" }}>
-                      <div style={{ fontWeight: 700, fontSize: 13 }}>{n.title}</div>
-                      <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{n.message}</div>
-                    </div>
-                  ))}
+                  {notifications.slice(0, 5).map((n) => {
+                    const isRead = userUid ? (n.readByUids || []).includes(userUid) : false;
+                    return (
+                      <div
+                        key={n.id}
+                        style={{
+                          padding: 10,
+                          borderRadius: 10,
+                          background: "var(--surface-alt)",
+                          borderLeft: isRead ? "none" : "3px solid var(--primary)",
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, fontSize: 13 }}>{n.title}</div>
+                        <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{n.message}</div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -337,6 +451,37 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
 
         <main className="page-content">{children}</main>
       </div>
+
+      <nav className="mobile-bottom-nav" aria-label="Mobile Quick Navigation">
+        {mobileTabs.map((tab) => (
+          <button
+            key={tab.path}
+            type="button"
+            className={`mobile-bottom-nav-btn ${tab.active ? "active" : ""}`}
+            onClick={tab.onClick}
+            aria-label={tab.label}
+          >
+            {tab.icon}
+            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "100%" }}>
+              {tab.label}
+            </span>
+            {"badge" in tab && typeof tab.badge === "number" && tab.badge > 0 && (
+              <span
+                className="badge badge-danger"
+                style={{
+                  position: "absolute",
+                  top: 2,
+                  right: 6,
+                  padding: "1px 5px",
+                  fontSize: 10,
+                }}
+              >
+                {tab.badge}
+              </span>
+            )}
+          </button>
+        ))}
+      </nav>
     </div>
   );
 };

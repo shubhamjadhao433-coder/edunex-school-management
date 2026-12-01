@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -69,6 +70,7 @@ import com.example.data.model.FeePaymentRecord
 import com.example.data.model.FeeRecord
 import com.example.data.model.FeeStatus
 import com.example.data.model.FeeStructure
+import com.example.data.model.IdCardRecord
 import com.example.data.model.PaymentMethodType
 import com.example.data.model.Phase4Analytics
 import com.example.data.model.Phase4Permissions
@@ -79,8 +81,11 @@ import com.example.data.model.Student
 import com.example.data.model.UserRole
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.BadgeTone
+import com.example.ui.components.EduNexQrCode
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.KpiMetricCard
+import com.example.ui.components.QrCodeMatrixView
+import com.example.ui.components.QrPassVerifyDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPillBadge
 import com.example.ui.components.formatInr
@@ -151,14 +156,16 @@ fun Phase4FeesScreen(
         onIssued: (FeePaymentRecord) -> Unit
     ) -> Unit,
     onSubmitPaymentRef: (FeeRecord, String, String) -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    idCards: List<IdCardRecord> = emptyList()
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val canManage = Phase4Permissions.canManageFees(activeRole)
-    val isParent = activeRole == UserRole.PARENT
+    val isFamilySelf = activeRole == UserRole.PARENT || activeRole == UserRole.STUDENT
+    val isStudentSelf = activeRole == UserRole.STUDENT
 
-    if (!canManage && !isParent) {
+    if (!canManage && !isFamilySelf) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -168,7 +175,7 @@ fun Phase4FeesScreen(
             Column(modifier = Modifier.widthIn(max = 900.dp)) {
                 EmptyStateCard(
                     title = if (isHindi) "वित्तीय डेटा प्रतिबंधित" else "Finance Access Restricted",
-                    subtitle = "Fee structures, invoices, and payment receipts are accessible only to School Leadership, Accountant, and verified Parents (linked child only)."
+                    subtitle = "Fee structures, invoices, and payment receipts are accessible only to School Leadership, Accountant, Parents, and Students."
                 )
             }
         }
@@ -176,6 +183,7 @@ fun Phase4FeesScreen(
     }
 
     var previewReceipt by remember { mutableStateOf<FeePaymentRecord?>(null) }
+    var showQrVerifyDialog by remember { mutableStateOf(false) }
 
     val saveReceiptPdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
@@ -206,9 +214,10 @@ fun Phase4FeesScreen(
         }
     }
 
-    if (isParent) {
+    if (isFamilySelf) {
         ParentFeesPortalView(
             isHindi = isHindi,
+            isStudentSelf = isStudentSelf,
             school = school,
             todayDateKey = todayDateKey,
             fees = fees,
@@ -598,6 +607,19 @@ fun Phase4FeesScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
+                        item {
+                            OutlinedButton(
+                                onClick = { showQrVerifyDialog = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("fees_verify_qr_button")
+                            ) {
+                                Icon(Icons.Filled.QrCode2, contentDescription = strings.verifyQrPassBtn)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.verifyQrPassBtn)
+                            }
+                        }
                         if (feePayments.isEmpty()) {
                             item {
                                 EmptyStateCard(
@@ -790,11 +812,23 @@ fun Phase4FeesScreen(
             }
         )
     }
+
+    if (showQrVerifyDialog) {
+        QrPassVerifyDialog(
+            isHindi = isHindi,
+            school = school,
+            students = students,
+            receipts = feePayments,
+            idCards = idCards,
+            onDismiss = { showQrVerifyDialog = false }
+        )
+    }
 }
 
 @Composable
 private fun ParentFeesPortalView(
     isHindi: Boolean,
+    isStudentSelf: Boolean,
     school: School,
     todayDateKey: String,
     fees: List<FeeRecord>,
@@ -813,7 +847,19 @@ private fun ParentFeesPortalView(
     ) {
         Column(modifier = Modifier.widthIn(max = 920.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = parentSubTab == 0, onClick = { parentSubTab = 0 }, label = { Text(if (isHindi) "मेरे बच्चे की फीस" else "My Child's Fees (${fees.size})") })
+                FilterChip(
+                    selected = parentSubTab == 0,
+                    onClick = { parentSubTab = 0 },
+                    label = {
+                        Text(
+                            if (isStudentSelf) {
+                                if (isHindi) "मेरी फीस (${fees.size})" else "My Fee Invoices (${fees.size})"
+                            } else {
+                                if (isHindi) "मेरे बच्चे की फीस" else "My Child's Fees (${fees.size})"
+                            }
+                        )
+                    }
+                )
                 FilterChip(selected = parentSubTab == 1, onClick = { parentSubTab = 1 }, label = { Text(if (isHindi) "रसीदें" else "Receipts (${feePayments.size})") })
             }
             Spacer(modifier = Modifier.height(10.dp))
@@ -821,7 +867,13 @@ private fun ParentFeesPortalView(
             if (parentSubTab == 0) {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (fees.isEmpty()) {
-                        item { EmptyStateCard("No Fee Invoices", "No invoices are linked to your child account yet.") }
+                        item {
+                            EmptyStateCard(
+                                "No Fee Invoices",
+                                if (isStudentSelf) "No fee invoices are linked to your student account yet."
+                                else "No invoices are linked to your child account yet."
+                            )
+                        }
                     } else {
                         items(fees, key = { it.id }) { fee ->
                             val isOverdue = Phase4Validator.isInvoiceOverdue(fee, todayDateKey)
@@ -848,7 +900,7 @@ private fun ParentFeesPortalView(
                                             feeTone(fee.status, isOverdue)
                                         )
                                     }
-                                    if (fee.status == FeeStatus.PENDING.name || fee.status == FeeStatus.PARTIAL.name) {
+                                    if (!isStudentSelf && (fee.status == FeeStatus.PENDING.name || fee.status == FeeStatus.PARTIAL.name)) {
                                         OutlinedButton(
                                             onClick = { refDialogFee = fee },
                                             modifier = Modifier.heightIn(min = 48.dp)
@@ -1368,6 +1420,25 @@ private fun FeeReceiptDialog(
                 Text("Amount Paid: ${formatInr(receipt.amountPaidInr)}", fontWeight = FontWeight.Bold, color = EmeraldSuccess, style = MaterialTheme.typography.titleMedium)
                 Text("Remaining Balance: ${formatInr(receipt.remainingBalanceInr)}", fontWeight = FontWeight.SemiBold)
                 Text("Collected By: ${receipt.recordedByName}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(modifier = Modifier.height(4.dp))
+                val receiptQrPayload = remember(school.id, school.joinCode, receipt.receiptNumber, receipt.studentId, receipt.amountPaidInr, receipt.paymentDate) {
+                    EduNexQrCode.buildReceiptQrPayload(
+                        schoolId = school.id,
+                        schoolCode = school.joinCode,
+                        receiptNumber = receipt.receiptNumber,
+                        studentId = receipt.studentId,
+                        amountPaidInr = receipt.amountPaidInr,
+                        paymentDate = receipt.paymentDate
+                    )
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    QrCodeMatrixView(
+                        payload = receiptQrPayload,
+                        label = receipt.receiptNumber,
+                        size = 132.dp,
+                        modifier = Modifier.testTag("fee_receipt_qr_view")
+                    )
+                }
             }
         },
         confirmButton = {

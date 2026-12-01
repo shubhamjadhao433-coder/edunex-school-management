@@ -379,3 +379,62 @@ test("Phase 4A Web SDK Rules: Batch Student Attendance, Teacher Attendance RBAC,
   await assertFails(accDb.collection("schools").doc("school_a").collection("fee_payments").doc("pay_a1").update({ amountPaidInr: 2000 }));
 });
 
+test("Phase 4B & 5 Web SDK Rules: STUDENT self-isolation, /admins/{uid} Super Admin, targeted notifications", async () => {
+  await seedTwoSchools();
+  const STUDENT_A = "student_school_a";
+  const STUDENT_B = "student_school_a_other";
+  const ADMIN_DOC_UID = "ops_admin_uid";
+  const ts = past(5000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("admins").doc(ADMIN_DOC_UID).set({ email: "ops@edunex.in", active: true, createdAt: ts });
+    await db.collection("schools").doc("school_a").update({
+      memberUids: [OWNER_A, TEACHER_A, PARENT_A, STUDENT_A, STUDENT_B],
+    });
+    await db.collection("schools").doc("school_a").collection("members").doc(STUDENT_A).set({
+      schoolId: "school_a", schoolOwnerId: OWNER_A, memberUid: STUDENT_A,
+      displayName: "Student One", email: "s1@a.in", role: "STUDENT", status: "ACTIVE",
+      credentialId: "ADM-A1", createdAt: ts, updatedAt: ts,
+    });
+    await db.collection("schools").doc("school_a").collection("members").doc(STUDENT_B).set({
+      schoolId: "school_a", schoolOwnerId: OWNER_A, memberUid: STUDENT_B,
+      displayName: "Student Two", email: "s2@a.in", role: "STUDENT", status: "ACTIVE",
+      credentialId: "ADM-A2", createdAt: ts, updatedAt: ts,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_A, { email: "owner@a.in", email_verified: true }).firestore();
+  const stuADb = testEnv.authenticatedContext(STUDENT_A, { email: "s1@a.in", email_verified: true }).firestore();
+  const stuBDb = testEnv.authenticatedContext(STUDENT_B, { email: "s2@a.in", email_verified: true }).firestore();
+  const adminDocDb = testEnv.authenticatedContext(ADMIN_DOC_UID, { email: "ops@edunex.in", email_verified: true }).firestore();
+
+  await assertSucceeds(adminDocDb.collection("schools").get());
+  await assertSucceeds(
+    ownerDb.collection("schools").doc("school_a").collection("students").doc("stu_a1").set({
+      schoolId: "school_a", schoolOwnerId: OWNER_A, accessibleUids: [OWNER_A, STUDENT_A], studentUid: STUDENT_A,
+      admissionNo: "ADM-A1", fullName: "Student One", className: "Class 8", section: "A",
+      rollNumber: 1, parentName: "Parent A", parentPhone: "9823011223",
+      archived: false, status: "ACTIVE", createdAt: ts, updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("schools").doc("school_a").collection("notifications").doc("n_stu_a").set({
+      schoolId: "school_a", schoolOwnerId: OWNER_A, accessibleUids: [OWNER_A, STUDENT_A],
+      targetUids: [STUDENT_A], readByUids: [], dedupKey: "att_stu_a1", deepLinkSection: "ATTENDANCE",
+      title: "Marked Present", message: "Present today", category: "ATTENDANCE", targetRole: "STUDENT",
+      senderName: "Owner", createdAt: ts, updatedAt: ts,
+    })
+  );
+
+  await assertSucceeds(stuADb.collection("schools").doc("school_a").collection("students").doc("stu_a1").get());
+  await assertFails(stuBDb.collection("schools").doc("school_a").collection("students").doc("stu_a1").get());
+  await assertSucceeds(stuADb.collection("schools").doc("school_a").collection("notifications").doc("n_stu_a").get());
+  await assertFails(stuBDb.collection("schools").doc("school_a").collection("notifications").doc("n_stu_a").get());
+  await assertSucceeds(
+    stuADb.collection("schools").doc("school_a").collection("notifications").doc("n_stu_a").update({
+      readByUids: [STUDENT_A], updatedAt: past(1000),
+    })
+  );
+});
+
+

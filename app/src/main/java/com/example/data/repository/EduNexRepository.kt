@@ -62,6 +62,19 @@ class EduNexRepository(
         return user.email.equals(SUPER_ADMIN_EMAIL, ignoreCase = true) && user.isEmailVerified
     }
 
+    suspend fun isVerifiedSuperAdminAsync(): Boolean {
+        val user = auth.currentUser ?: return false
+        if (isVerifiedSuperAdmin()) return true
+        val hasClaim = runCatching {
+            val token = user.getIdToken(false).await()
+            token.claims["superAdmin"] == true
+        }.getOrDefault(false)
+        if (hasClaim) return true
+        return runCatching {
+            db.collection("admins").document(user.uid).get().await().exists()
+        }.getOrDefault(false)
+    }
+
     fun firestoreInstance(): FirebaseFirestore = db
     fun authInstance(): FirebaseAuth = auth
 
@@ -182,6 +195,21 @@ class EduNexRepository(
         )
     }
 
+    fun observeStudentsForStudent(schoolId: String, uid: String): Flow<List<Student>> = flow {
+        require(schoolId.isNotBlank() && uid.isNotBlank())
+        val path = "schools/$schoolId/students"
+        emitAll(
+            db.collection("schools").document(schoolId).collection("students")
+                .whereEqualTo("studentUid", uid)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Student::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.rollNumber }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
     fun observeTeachers(schoolId: String, uid: String): Flow<List<Teacher>> = flow {
         require(schoolId.isNotBlank() && uid.isNotBlank())
         val path = "schools/$schoolId/teachers"
@@ -227,13 +255,17 @@ class EduNexRepository(
         )
     }
 
-    fun observeNotifications(schoolId: String, uid: String): Flow<List<SchoolNotification>> = flow {
+    fun observeNotifications(
+        schoolId: String,
+        uid: String,
+        isLeadership: Boolean = false
+    ): Flow<List<SchoolNotification>> = flow {
         require(schoolId.isNotBlank() && uid.isNotBlank())
         val path = "schools/$schoolId/notifications"
+        val col = db.collection("schools").document(schoolId).collection("notifications")
+        val query = if (isLeadership) col else col.whereArrayContains("accessibleUids", uid)
         emitAll(
-            db.collection("schools").document(schoolId).collection("notifications")
-                .whereArrayContains("accessibleUids", uid)
-                .snapshots()
+            query.snapshots()
                 .map { snap ->
                     snap.toObjects(SchoolNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: 0L }
@@ -244,7 +276,7 @@ class EduNexRepository(
 
     fun observeAllStudentsForSuperAdmin(uid: String): Flow<List<Student>> = flow {
         require(uid.isNotBlank())
-        if (!isVerifiedSuperAdmin()) {
+        if (!isVerifiedSuperAdminAsync()) {
             emit(emptyList())
             return@flow
         }
@@ -259,7 +291,7 @@ class EduNexRepository(
 
     fun observeAllTeachersForSuperAdmin(uid: String): Flow<List<Teacher>> = flow {
         require(uid.isNotBlank())
-        if (!isVerifiedSuperAdmin()) {
+        if (!isVerifiedSuperAdminAsync()) {
             emit(emptyList())
             return@flow
         }
@@ -274,7 +306,7 @@ class EduNexRepository(
 
     fun observeAllFeesForSuperAdmin(uid: String): Flow<List<FeeRecord>> = flow {
         require(uid.isNotBlank())
-        if (!isVerifiedSuperAdmin()) {
+        if (!isVerifiedSuperAdminAsync()) {
             emit(emptyList())
             return@flow
         }
@@ -342,7 +374,7 @@ class EduNexRepository(
                 ) ?: UserProfile(userId = uid)
                 Result.success(profile)
             } else {
-                val defaultRole = if (isVerifiedSuperAdmin()) UserRole.SUPER_ADMIN else UserRole.SCHOOL_OWNER
+                val defaultRole = if (isVerifiedSuperAdminAsync()) UserRole.SUPER_ADMIN else UserRole.SCHOOL_OWNER
                 val displayName = (user.displayName?.takeIf { it.isNotBlank() } ?: "EduNex User").take(80)
                 val email = (user.email?.takeIf { it.isNotBlank() } ?: "user@edunexone.in").take(120)
                 val payload = mapOf(
@@ -402,7 +434,7 @@ class EduNexRepository(
             if (activeSchoolName != null) updates["activeSchoolName"] = activeSchoolName.take(120)
             if (activeSchoolOwnerId != null) updates["activeSchoolOwnerId"] = activeSchoolOwnerId.take(128)
             if (activeRole != null) {
-                val safeRole = if (activeRole == UserRole.SUPER_ADMIN && !isVerifiedSuperAdmin()) {
+                val safeRole = if (activeRole == UserRole.SUPER_ADMIN && !isVerifiedSuperAdminAsync()) {
                     UserRole.SCHOOL_OWNER
                 } else {
                     activeRole
@@ -437,7 +469,7 @@ class EduNexRepository(
         var path = "subscription_plans"
         return try {
             requireUserId()
-            require(isVerifiedSuperAdmin()) { "Only Super Admin can configure subscription plans" }
+            require(isVerifiedSuperAdminAsync()) { "Only Super Admin can configure subscription plans" }
             val cleanCode = code.trim().uppercase(Locale.ROOT).replace(Regex("[^A-Z0-9_\\-]"), "_")
             require(cleanCode.length in 2..32) { "Plan code must be 2 to 32 characters" }
             require(nameEn.trim().length in 2..60) { "Plan name (English) must be 2 to 60 characters" }
@@ -501,7 +533,7 @@ class EduNexRepository(
         val path = "subscription_plans"
         return try {
             requireUserId()
-            require(isVerifiedSuperAdmin()) { "Only Super Admin can initialize platform subscription plans" }
+            require(isVerifiedSuperAdminAsync()) { "Only Super Admin can initialize platform subscription plans" }
             val batch = db.batch()
             val starterPlans = listOf(
                 mapOf(
@@ -856,20 +888,73 @@ class EduNexRepository(
         return try {
             requireUserId()
             val safeRole = if (role == UserRole.SUPER_ADMIN) UserRole.TEACHER else role
-            db.collection("schools").document(school.id)
-                .collection("members").document(memberUid)
-                .update(
-                    mapOf(
-                        "role" to safeRole.name,
-                        "status" to status.name,
-                        "updatedAt" to FieldValue.serverTimestamp()
+            val schoolDoc = db.collection("schools").document(school.id)
+            val memberRef = schoolDoc.collection("members").document(memberUid)
+            val memberSnap = memberRef.get().await()
+            val credentialId = memberSnap.getString("credentialId")?.trim().orEmpty()
+
+            memberRef.update(
+                mapOf(
+                    "role" to safeRole.name,
+                    "status" to status.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            var linkedStudentName: String? = null
+            if (safeRole == UserRole.STUDENT && status == MembershipStatus.ACTIVE && credentialId.isNotBlank()) {
+                val studentSnap = schoolDoc.collection("students").get().await()
+                val matched = studentSnap.documents.firstOrNull { doc ->
+                    doc.getString("admissionNo")?.trim().equals(credentialId, ignoreCase = true)
+                }
+                if (matched != null) {
+                    linkedStudentName = matched.getString("fullName")
+                    val batch = db.batch()
+                    batch.update(
+                        matched.reference,
+                        mapOf(
+                            "studentUid" to memberUid,
+                            "accessibleUids" to FieldValue.arrayUnion(memberUid),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                ).await()
+                    // Propagate studentUid across attendance, fees, fee_payments, enrollments, and ID card
+                    listOf("attendance", "fees", "fee_payments").forEach { subCol ->
+                        val records = schoolDoc.collection(subCol)
+                            .whereEqualTo("studentId", matched.id)
+                            .get()
+                            .await()
+                        records.documents.forEach { rec ->
+                            batch.update(
+                                rec.reference,
+                                mapOf(
+                                    "studentUid" to memberUid,
+                                    "accessibleUids" to FieldValue.arrayUnion(memberUid)
+                                )
+                            )
+                        }
+                    }
+                    val enrollments = schoolDoc.collection("student_enrollments")
+                        .whereEqualTo("studentId", matched.id)
+                        .get()
+                        .await()
+                    enrollments.documents.forEach { enr ->
+                        batch.update(enr.reference, mapOf("accessibleUids" to FieldValue.arrayUnion(memberUid)))
+                    }
+                    val idCardRef = schoolDoc.collection("student_id_cards").document("student_${matched.id}")
+                    if (idCardRef.get().await().exists()) {
+                        batch.update(idCardRef, mapOf("accessibleUids" to FieldValue.arrayUnion(memberUid)))
+                    }
+                    batch.commit().await()
+                }
+            }
+
             logAudit(
                 schoolId = school.id,
                 schoolName = school.schoolName,
                 action = "MEMBER_${status.name}",
-                details = "Updated member $memberUid to ${safeRole.titleEn} (${status.name})",
+                details = "Updated member $memberUid to ${safeRole.titleEn} (${status.name})" +
+                    (linkedStudentName?.let { " • Linked Student: $it" } ?: ""),
                 schoolOwnerId = school.ownerId
             )
             Result.success(Unit)
@@ -893,7 +978,7 @@ class EduNexRepository(
         val path = "schools/${school.id}"
         return try {
             requireUserId()
-            require(isVerifiedSuperAdmin()) { "Only Super Admin can verify or update platform schools" }
+            require(isVerifiedSuperAdminAsync()) { "Only Super Admin can verify or update platform schools" }
             val updates = mutableMapOf<String, Any>(
                 "verificationStatus" to verificationStatus.name,
                 "subscriptionStatus" to subscriptionStatus.name,
@@ -1205,6 +1290,9 @@ class EduNexRepository(
                     "markedByName" to markedByName.trim().take(80).ifEmpty { "Staff" },
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (!student.studentUid.isNullOrBlank()) {
+                    updates["studentUid"] = student.studentUid.take(128)
+                }
                 if (parentUids.isNotEmpty()) {
                     updates["parentUids"] = parentUids
                     updates["parentUid"] = parentUids.first()
@@ -1232,6 +1320,9 @@ class EduNexRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (!student.studentUid.isNullOrBlank()) {
+                    payload["studentUid"] = student.studentUid.take(128)
+                }
                 if (parentUids.isNotEmpty()) {
                     payload["parentUid"] = parentUids.first()
                     payload["parentUids"] = parentUids
@@ -1292,6 +1383,9 @@ class EduNexRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (!student.studentUid.isNullOrBlank()) {
+                payload["studentUid"] = student.studentUid.take(128)
+            }
             if (parentUids.isNotEmpty()) {
                 payload["parentUid"] = parentUids.first()
                 payload["parentUids"] = parentUids
@@ -1355,9 +1449,7 @@ class EduNexRepository(
         val path = "schools/${school.id}/fees/${fee.id}"
         return try {
             val uid = requireUserId()
-            require(fee.status != FeeStatus.PAID.name) { "Receipt already issued for this fee" }
             val today = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
-            val receipt = "RCP-${SimpleDateFormat("yyMMdd", Locale.ROOT).format(Date())}-${(100000..999999).random()}"
             val normalizedMethod = when (paymentMethod.trim().uppercase(Locale.ROOT)) {
                 "CASH" -> "CASH"
                 "UPI", "UPI_REFERENCE" -> "UPI"
@@ -1365,58 +1457,107 @@ class EduNexRepository(
                 "CHEQUE" -> "CHEQUE"
                 else -> "OTHER"
             }
-            val remaining = fee.pendingAmountInr.coerceAtLeast(1L)
-            val updates = mutableMapOf<String, Any>(
-                "status" to FeeStatus.PAID.name,
-                "paidAmountInr" to fee.netPayableInr,
-                "lastPaymentDate" to today,
-                "receiptNumber" to receipt,
-                "paymentMethod" to normalizedMethod,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            val resolvedRef = paymentReference?.trim()?.takeIf { it.isNotBlank() } ?: fee.paymentReference
-            if (!resolvedRef.isNullOrBlank()) {
-                updates["paymentReference"] = resolvedRef.take(80)
+            val schoolDoc = db.collection("schools").document(school.id)
+            val feeRef = schoolDoc.collection("fees").document(fee.id)
+            val payRef = schoolDoc.collection("fee_payments").document()
+            val recorderName = (auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Accounts Desk").take(80)
+
+            var finalReceipt = ""
+            var finalPaidDelta = 0L
+            var finalParentUids: List<String> = emptyList()
+            var finalStudentUid: String? = null
+            var finalStudentId = fee.studentId
+            var finalStudentName = fee.studentName
+            var finalTitle = fee.title
+
+            db.runTransaction { tx ->
+                val snap = tx.get(feeRef)
+                require(snap.exists()) { "Fee invoice no longer exists." }
+                val latestFee = snap.toObject(FeeRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    ?: throw IllegalStateException("Could not parse fee invoice.")
+                require(latestFee.status != FeeStatus.PAID.name) { "Receipt already issued for this fee" }
+
+                val netPayable = latestFee.netPayableInr.coerceAtLeast(1L)
+                val existingPaid = latestFee.effectivePaidAmountInr
+                val remaining = (netPayable - existingPaid).coerceAtLeast(0L)
+                require(remaining > 0L) { "No remaining fee balance to settle." }
+
+                val receipt = "RCP-${SimpleDateFormat("yyMMdd", Locale.ROOT).format(Date())}-${(100000..999999).random()}"
+                val resolvedRef = paymentReference?.trim()?.takeIf { it.isNotBlank() } ?: latestFee.paymentReference
+                val parentUids = (latestFee.parentUids + listOfNotNull(latestFee.parentUid)).distinct().take(10)
+                val accessible = (latestFee.accessibleUids + school.memberUids + school.ownerId + uid).distinct().take(50)
+
+                val updates = mutableMapOf<String, Any>(
+                    "status" to FeeStatus.PAID.name,
+                    "paidAmountInr" to netPayable,
+                    "lastPaymentDate" to today,
+                    "receiptNumber" to receipt,
+                    "paymentMethod" to normalizedMethod,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (!resolvedRef.isNullOrBlank()) {
+                    updates["paymentReference"] = resolvedRef.take(80)
+                }
+                tx.update(feeRef, updates)
+
+                val payPayload = mutableMapOf<String, Any>(
+                    "schoolId" to school.id,
+                    "schoolOwnerId" to school.ownerId,
+                    "accessibleUids" to accessible,
+                    "feeId" to fee.id,
+                    "feeTitle" to latestFee.title.take(80),
+                    "category" to latestFee.category.ifBlank { "TUITION" }.take(40),
+                    "studentId" to latestFee.studentId,
+                    "studentName" to latestFee.studentName.take(80),
+                    "className" to latestFee.className.take(40),
+                    "section" to latestFee.section.take(20),
+                    "academicYearId" to latestFee.academicYearId.take(128),
+                    "academicYear" to latestFee.academicYear.ifBlank { school.academicYear }.take(40),
+                    "receiptNumber" to receipt,
+                    "totalInvoiceAmountInr" to netPayable,
+                    "amountPaidInr" to remaining,
+                    "remainingBalanceInr" to 0L,
+                    "paymentDate" to today,
+                    "paymentMethod" to normalizedMethod,
+                    "recordedByUid" to uid,
+                    "recordedByName" to recorderName,
+                    "schoolName" to school.schoolName.take(120),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                if (!resolvedRef.isNullOrBlank()) payPayload["referenceNumber"] = resolvedRef.take(80)
+                if (!latestFee.studentUid.isNullOrBlank()) payPayload["studentUid"] = latestFee.studentUid.take(128)
+                if (parentUids.isNotEmpty()) {
+                    payPayload["parentUid"] = parentUids.first()
+                    payPayload["parentUids"] = parentUids
+                }
+                tx.set(payRef, payPayload)
+
+                finalReceipt = receipt
+                finalPaidDelta = remaining
+                finalParentUids = parentUids
+                finalStudentUid = latestFee.studentUid
+                finalStudentId = latestFee.studentId
+                finalStudentName = latestFee.studentName
+                finalTitle = latestFee.title
+            }.await()
+
+            logAudit(school.id, school.schoolName, "FEE_VERIFIED_PAID", "Receipt $finalReceipt for $finalStudentName (₹$finalPaidDelta)", schoolOwnerId = school.ownerId)
+            val recipients = (finalParentUids + listOfNotNull(finalStudentUid)).distinct()
+            if (recipients.isNotEmpty()) {
+                upsertTargetedNotification(
+                    school = school,
+                    title = "Fee Receipt Issued: $finalReceipt",
+                    message = "Payment of ₹$finalPaidDelta verified for $finalStudentName ($finalTitle). Digital receipt ready.",
+                    category = NotificationCategory.FEE_ALERT,
+                    targetRole = if (finalParentUids.isNotEmpty()) "PARENT" else "STUDENT",
+                    senderName = recorderName,
+                    targetUids = recipients,
+                    studentId = finalStudentId,
+                    dedupKey = "fee_rcp_${fee.id}_$finalReceipt",
+                    deepLinkSection = "FEES"
+                )
             }
-            val batch = db.batch()
-            val feeRef = db.collection("schools").document(school.id).collection("fees").document(fee.id)
-            val payRef = db.collection("schools").document(school.id).collection("fee_payments").document()
-            batch.update(feeRef, updates)
-            val accessible = (fee.accessibleUids + school.memberUids + school.ownerId + uid).distinct().take(50)
-            val parentUids = (fee.parentUids + listOfNotNull(fee.parentUid)).distinct().take(10)
-            val payPayload = mutableMapOf<String, Any>(
-                "schoolId" to school.id,
-                "schoolOwnerId" to school.ownerId,
-                "accessibleUids" to accessible,
-                "feeId" to fee.id,
-                "feeTitle" to fee.title.take(80),
-                "category" to fee.category.ifBlank { "TUITION" }.take(40),
-                "studentId" to fee.studentId,
-                "studentName" to fee.studentName.take(80),
-                "className" to fee.className.take(40),
-                "section" to fee.section.take(20),
-                "academicYearId" to fee.academicYearId.take(128),
-                "academicYear" to fee.academicYear.ifBlank { school.academicYear }.take(40),
-                "receiptNumber" to receipt,
-                "totalInvoiceAmountInr" to fee.netPayableInr.coerceAtLeast(1L),
-                "amountPaidInr" to remaining.coerceAtMost(fee.netPayableInr.coerceAtLeast(1L)),
-                "remainingBalanceInr" to 0L,
-                "paymentDate" to today,
-                "paymentMethod" to normalizedMethod,
-                "recordedByUid" to uid,
-                "recordedByName" to (auth.currentUser?.displayName?.takeIf { it.isNotBlank() } ?: "Accounts Desk").take(80),
-                "schoolName" to school.schoolName.take(120),
-                "createdAt" to FieldValue.serverTimestamp()
-            )
-            if (!resolvedRef.isNullOrBlank()) payPayload["referenceNumber"] = resolvedRef.take(80)
-            if (parentUids.isNotEmpty()) {
-                payPayload["parentUid"] = parentUids.first()
-                payPayload["parentUids"] = parentUids
-            }
-            batch.set(payRef, payPayload)
-            batch.commit().await()
-            logAudit(school.id, school.schoolName, "FEE_VERIFIED_PAID", "Receipt $receipt for ${fee.studentName} (₹$remaining)", schoolOwnerId = school.ownerId)
-            Result.success(receipt)
+            Result.success(finalReceipt)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1431,7 +1572,11 @@ class EduNexRepository(
         message: String,
         category: NotificationCategory,
         targetRole: String,
-        senderName: String
+        senderName: String,
+        targetUids: List<String> = emptyList(),
+        studentId: String? = null,
+        dedupKey: String? = null,
+        deepLinkSection: String? = null
     ): Result<Unit> {
         var path = "schools/${school.id}/notifications"
         return try {
@@ -1439,27 +1584,157 @@ class EduNexRepository(
             require(title.trim().length in 2..100) { "Title must be 2 to 100 characters" }
             require(message.trim().length in 2..500) { "Message must be 2 to 500 characters" }
 
-            val docRef = db.collection("schools").document(school.id).collection("notifications").document()
+            val cleanTargetUids = targetUids.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(50)
+            val col = db.collection("schools").document(school.id).collection("notifications")
+            val docRef = if (!dedupKey.isNullOrBlank()) {
+                val safeId = dedupKey.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120)
+                col.document(safeId)
+            } else {
+                col.document()
+            }
             path = docRef.path
-            val accessible = (school.memberUids + school.ownerId + uid).distinct().take(50)
-            val payload = mapOf(
+
+            // If deterministic doc already exists, do not recreate/fail update rule
+            if (!dedupKey.isNullOrBlank()) {
+                val existing = docRef.get().await()
+                if (existing.exists()) return Result.success(Unit)
+            }
+
+            // Strictly isolate targeted alerts so non-target members do not fail list queries
+            val accessible = if (cleanTargetUids.isNotEmpty()) {
+                (listOf(school.ownerId) + cleanTargetUids).distinct().take(50)
+            } else {
+                (school.memberUids + school.ownerId + uid).distinct().take(50)
+            }
+            val payload = mutableMapOf<String, Any>(
                 "schoolId" to school.id,
                 "schoolOwnerId" to school.ownerId,
                 "accessibleUids" to accessible,
-                "title" to title.trim(),
-                "message" to message.trim(),
+                "title" to title.trim().take(100),
+                "message" to message.trim().take(500),
                 "category" to category.name,
                 "targetRole" to targetRole,
                 "senderName" to senderName.trim().take(80).ifEmpty { "School Admin" },
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (cleanTargetUids.isNotEmpty()) payload["targetUids"] = cleanTargetUids
+            if (!studentId.isNullOrBlank()) payload["studentId"] = studentId.trim().take(128)
+            if (!dedupKey.isNullOrBlank()) payload["dedupKey"] = dedupKey.trim().take(160)
+            if (!deepLinkSection.isNullOrBlank()) payload["deepLinkSection"] = deepLinkSection.trim().take(40)
+
             docRef.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertTargetedNotification(
+        school: School,
+        title: String,
+        message: String,
+        category: NotificationCategory,
+        targetRole: String,
+        senderName: String,
+        targetUids: List<String>,
+        studentId: String? = null,
+        dedupKey: String,
+        deepLinkSection: String? = null
+    ): Result<Unit> {
+        val cleanRecipients = targetUids.filter { it.isNotBlank() }.distinct()
+        val finalTargetUids = if (cleanRecipients.isNotEmpty()) cleanRecipients else listOf(school.ownerId)
+        return publishNotification(
+            school = school,
+            title = title,
+            message = message,
+            category = category,
+            targetRole = targetRole,
+            senderName = senderName,
+            targetUids = finalTargetUids,
+            studentId = studentId,
+            dedupKey = dedupKey,
+            deepLinkSection = deepLinkSection
+        )
+    }
+
+    suspend fun markNotificationRead(schoolId: String, notification: SchoolNotification): Result<Unit> {
+        val path = "schools/$schoolId/notifications/${notification.id}"
+        return try {
+            val uid = requireUserId()
+            if (uid in notification.readByUids || notification.readByUids.size >= 200) {
+                return Result.success(Unit)
+            }
+            db.collection("schools").document(schoolId)
+                .collection("notifications").document(notification.id)
+                .update(
+                    mapOf(
+                        "readByUids" to FieldValue.arrayUnion(uid),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markAllNotificationsRead(schoolId: String, notifications: List<SchoolNotification>): Result<Int> {
+        return try {
+            val uid = requireUserId()
+            val unread = notifications.filter { uid !in it.readByUids && it.readByUids.size < 200 }
+            unread.forEach { note ->
+                runCatching {
+                    db.collection("schools").document(schoolId)
+                        .collection("notifications").document(note.id)
+                        .update(
+                            mapOf(
+                                "readByUids" to FieldValue.arrayUnion(uid),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                }
+            }
+            Result.success(unread.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateNotificationPrefs(
+        enabled: Boolean,
+        attendanceAlerts: Boolean,
+        feeAlerts: Boolean,
+        announcements: Boolean
+    ): Result<Unit> {
+        val path = "users"
+        return try {
+            val uid = requireUserId()
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "notificationPrefs" to mapOf(
+                            "enabled" to enabled,
+                            "attendanceAlerts" to attendanceAlerts,
+                            "feeAlerts" to feeAlerts,
+                            "announcements" to announcements
+                        ),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -1510,7 +1785,7 @@ class EduNexRepository(
         val path = "support_tickets/$ticketId"
         return try {
             requireUserId()
-            require(isVerifiedSuperAdmin()) { "Only Super Admin can update support tickets" }
+            require(isVerifiedSuperAdminAsync()) { "Only Super Admin can update support tickets" }
             val updates = mutableMapOf<String, Any>(
                 "status" to status.name,
                 "updatedAt" to FieldValue.serverTimestamp()

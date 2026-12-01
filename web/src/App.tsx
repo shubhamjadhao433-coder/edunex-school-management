@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   getRedirectResult,
   onAuthStateChanged,
@@ -22,6 +22,7 @@ import {
   archiveOrRestoreStudent,
   archiveOrRestoreTeacher,
   archiveSchoolClass,
+  assignFeesToStudents,
   assignTeacherToClassAndSubjects,
   createFeeInvoice,
   createOrLinkParentToStudent,
@@ -29,12 +30,15 @@ import {
   ensureUserProfile,
   isVerifiedSuperAdminUser,
   joinSchoolByCode,
+  markAllNotificationsRead,
+  markNotificationRead,
   markOrCorrectTeacherAttendance,
   markStudentAttendance,
   observeAllSchoolsForSuperAdmin,
   observeAuditLogs,
   observeDocuments,
   observeMySchools,
+  observeNotifications,
   observeParentLinks,
   observeSchoolMembers,
   observeSchoolSubcollection,
@@ -46,6 +50,7 @@ import {
   publishNotification,
   recordFeePaymentAndIssueReceipt,
   registerSchool,
+  resolveSuperAdminAccess,
   resubmitVerificationDoc,
   saveAcademicYear,
   saveBatchStudentAttendance,
@@ -61,7 +66,9 @@ import {
   seedSampleCampusData,
   seedStarterSubscriptionPlans,
   submitParentPaymentReference,
+  syncOverdueFeeReminders,
   transferStudent,
+  updateNotificationPrefs,
   updateParentLinkStatus,
   updateSchoolMemberStatusAndRole,
   updateSchoolProfileAndSettings,
@@ -70,7 +77,6 @@ import {
   updateUserWorkspace,
   uploadPersonDocument,
   verifyAndMarkFeePaid,
-  assignFeesToStudents,
 } from "./services/edunexService";
 import type {
   AcademicYear,
@@ -206,6 +212,10 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
   const [saTeachers, setSaTeachers] = useState<Teacher[]>([]);
   const [saFees, setSaFees] = useState<FeeRecord[]>([]);
   const [savedTenants, setSavedTenants] = useState<SavedSchoolTenant[]>(() => loadSavedTenants());
+  const [isSuperAdminVerified, setIsSuperAdminVerified] = useState<boolean>(
+    () => testOverrides?.isSuperAdmin ?? false
+  );
+  const overdueSyncKeyRef = useRef<string>("");
 
   const navigate = (to: string) => {
     setRoute(to);
@@ -243,6 +253,7 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
       if (!user) {
         setProfile(null);
         setMySchools([]);
+        setIsSuperAdminVerified(false);
         return;
       }
       try {
@@ -257,7 +268,30 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
     return () => unsubAuth();
   }, [clients]);
 
-  const isSuperAdmin = testOverrides?.isSuperAdmin ?? isVerifiedSuperAdminUser(authUser);
+  useEffect(() => {
+    if (testOverrides?.isSuperAdmin !== undefined) {
+      setIsSuperAdminVerified(testOverrides.isSuperAdmin);
+      return;
+    }
+    if (!authUser) {
+      setIsSuperAdminVerified(false);
+      return;
+    }
+    let cancelled = false;
+    setIsSuperAdminVerified(isVerifiedSuperAdminUser(authUser));
+    if (clients) {
+      resolveSuperAdminAccess(clients.db, authUser)
+        .then((verified) => {
+          if (!cancelled) setIsSuperAdminVerified(verified);
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [clients, authUser, testOverrides?.isSuperAdmin]);
+
+  const isSuperAdmin = testOverrides?.isSuperAdmin ?? isSuperAdminVerified;
 
   // Plans & user profile + my schools
   useEffect(() => {
@@ -349,7 +383,13 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
         sid,
         "attendance",
         uid,
-        isSuperAdmin ? {} : isParent ? { parentOnlyUid: uid } : { filterByAccessible: true },
+        isSuperAdmin
+          ? {}
+          : isParent
+          ? { parentOnlyUid: uid }
+          : isStudent
+          ? { selfStudentUid: uid }
+          : { filterByAccessible: true },
         setAttendance,
         () => {}
       ),
@@ -358,7 +398,13 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
         sid,
         "fees",
         uid,
-        isSuperAdmin ? {} : isParent ? { parentOnlyUid: uid } : { filterByAccessible: true },
+        isSuperAdmin
+          ? {}
+          : isParent
+          ? { parentOnlyUid: uid }
+          : isStudent
+          ? { selfStudentUid: uid }
+          : { filterByAccessible: true },
         setFees,
         () => {}
       ),
@@ -376,13 +422,34 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
         sid,
         "fee_payments",
         uid,
-        isSuperAdmin ? {} : isParent ? { parentOnlyUid: uid } : { filterByAccessible: true },
+        isSuperAdmin
+          ? {}
+          : isParent
+          ? { parentOnlyUid: uid }
+          : isStudent
+          ? { selfStudentUid: uid }
+          : { filterByAccessible: true },
         setFeePayments,
         () => {}
       ),
-      observeSchoolSubcollection<SchoolNotification>(db, sid, "notifications", uid, isSuperAdmin ? {} : { filterByAccessible: true }, setNotifications, () => {}),
+      observeNotifications(db, sid, uid, isLeadership || isSuperAdmin, setNotifications, () => {}),
       observeParentLinks(db, sid, uid, isLeadership || isSuperAdmin, setParentLinks, () => {}),
       observeDocuments(db, sid, "student_documents", uid, isLeadership || isSuperAdmin, setStudentDocs, () => {}),
+      observeSchoolSubcollection<Student>(
+        db,
+        sid,
+        "students",
+        uid,
+        isSuperAdmin
+          ? {}
+          : isParent
+          ? { parentOnlyUid: uid }
+          : isStudent
+          ? { selfStudentUid: uid }
+          : { filterByAccessible: true },
+        setStudents,
+        onErr
+      ),
     ];
     if (isSuperAdmin || isLeadership || isTeacher) {
       unsubs.push(
@@ -398,21 +465,6 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
       );
     } else {
       setTeacherAttendance([]);
-    }
-    if (!isStudent) {
-      unsubs.push(
-        observeSchoolSubcollection<Student>(
-          db,
-          sid,
-          "students",
-          uid,
-          isSuperAdmin ? {} : isParent ? { parentOnlyUid: uid } : { filterByAccessible: true },
-          setStudents,
-          onErr
-        )
-      );
-    } else {
-      setStudents([]);
     }
     if (isSuperAdmin || isFinanceOrLeadership || isTeacher) {
       unsubs.push(
@@ -443,6 +495,19 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
     }
     return () => unsubs.forEach((u) => u());
   }, [clients, authUser, activeSchool, activeRole, isSuperAdmin]);
+
+  useEffect(() => {
+    if (!clients || !authUser || !activeSchool || fees.length === 0) return;
+    const isFinanceOrLeadership = ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL", "ACCOUNTANT"].includes(
+      activeRole
+    );
+    if (!isFinanceOrLeadership && !isSuperAdmin) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const syncKey = `${activeSchool.id}_${today}`;
+    if (overdueSyncKeyRef.current === syncKey) return;
+    overdueSyncKeyRef.current = syncKey;
+    syncOverdueFeeReminders(clients.db, authUser, activeSchool, fees, notifications).catch(() => {});
+  }, [clients, authUser, activeSchool, activeRole, isSuperAdmin, fees, notifications]);
 
   const userEmail = testOverrides?.userEmail ?? authUser?.email ?? null;
   const userName = testOverrides?.userName ?? profile?.displayName ?? authUser?.displayName ?? null;
@@ -477,7 +542,38 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
 
   const handleSignOut = async () => {
     if (!clients) return;
+    overdueSyncKeyRef.current = "";
     await signOut(clients.auth);
+    setAuthUser(null);
+    setProfile(null);
+    setIsSuperAdminVerified(false);
+    setMySchools([]);
+    setAllSchools([]);
+    setMembers([]);
+    setStudents([]);
+    setTeachers([]);
+    setStaff([]);
+    setClasses([]);
+    setSections([]);
+    setAcademicYears([]);
+    setSubjects([]);
+    setEnrollments([]);
+    setParentLinks([]);
+    setMedicalNotes([]);
+    setStudentDocs([]);
+    setTransfers([]);
+    setPromotions([]);
+    setAttendance([]);
+    setTeacherAttendance([]);
+    setFeeStructures([]);
+    setFees([]);
+    setFeePayments([]);
+    setNotifications([]);
+    setTickets([]);
+    setAuditLogs([]);
+    setSaStudents([]);
+    setSaTeachers([]);
+    setSaFees([]);
     navigate("/");
   };
 
@@ -663,6 +759,32 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
       );
     }
 
+    if (route === "/dashboard/students" && activeRole === "STUDENT") {
+      return (
+        <StudentProfilePage
+          lang={lang}
+          navigate={navigate}
+          studentId={students[0]?.id || "me"}
+          school={activeSchool}
+          activeRole={activeRole}
+          students={students}
+          classes={classes}
+          sections={sections}
+          parentLinks={parentLinks}
+          medicalNotes={medicalNotes}
+          documents={studentDocs}
+          attendance={attendance}
+          fees={fees}
+          transfers={transfers}
+          promotions={promotions}
+          onSaveMedicalNote={async () => {}}
+          onUploadDocument={async () => {}}
+          onTransferStudent={async () => {}}
+          onArchiveStudent={async () => {}}
+        />
+      );
+    }
+
     if (route === "/dashboard/students" || route === "/dashboard/parent-linking") {
       return (
         <StudentsPage
@@ -840,7 +962,7 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
           }}
           onSubmitParentPaymentRef={async (fee, method, ref) => {
             if (!clients || !activeSchool) return;
-            await submitParentPaymentReference(clients.db, activeSchool, fee, method, ref);
+            await submitParentPaymentReference(clients.db, activeSchool, fee, method, ref, authUser);
           }}
         />
       );
@@ -890,7 +1012,7 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
         }}
         onSubmitParentPaymentRef={async (fee, method, ref) => {
           if (!clients || !activeSchool) return;
-          await submitParentPaymentReference(clients.db, activeSchool, fee, method, ref);
+          await submitParentPaymentReference(clients.db, activeSchool, fee, method, ref, authUser);
         }}
         onVerifyFeePaid={async (fee, method) => {
           if (!clients || !authUser || !activeSchool) return;
@@ -919,6 +1041,21 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
             desc
           );
         }}
+        currentUid={testOverrides?.userUid || authUser?.uid || null}
+        profile={profile}
+        feePayments={feePayments}
+        onMarkNotificationRead={async (nid) => {
+          if (!clients || !authUser || !activeSchool) return;
+          await markNotificationRead(clients.db, activeSchool.id, nid, authUser.uid);
+        }}
+        onMarkAllNotificationsRead={async () => {
+          if (!clients || !authUser || !activeSchool) return;
+          await markAllNotificationsRead(clients.db, activeSchool.id, notifications, authUser.uid);
+        }}
+        onUpdateNotificationPrefs={async (prefs) => {
+          if (!clients || !authUser) return;
+          await updateNotificationPrefs(clients.db, authUser, prefs);
+        }}
       />
     );
   };
@@ -931,6 +1068,8 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
       onToggleLang={toggleLang}
       darkMode={darkMode}
       onToggleDark={toggleDark}
+      userUid={testOverrides?.userUid || authUser?.uid || null}
+      myStudentId={activeRole === "STUDENT" ? students[0]?.id || "me" : null}
       userEmail={userEmail}
       userName={userName}
       profile={profile}

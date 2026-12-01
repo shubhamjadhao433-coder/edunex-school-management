@@ -3,16 +3,20 @@ package com.example
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceSession
 import com.example.data.model.AttendanceStatus
+import com.example.data.model.FeePaymentRecord
 import com.example.data.model.FeeRecord
 import com.example.data.model.FeeStatus
+import com.example.data.model.NotificationPrefs
 import com.example.data.model.Phase4Analytics
 import com.example.data.model.Phase4Permissions
 import com.example.data.model.Phase4Validator
+import com.example.data.model.School
 import com.example.data.model.Student
 import com.example.data.model.Teacher
 import com.example.data.model.TeacherAttendanceRecord
 import com.example.data.model.TeacherClassAssignment
 import com.example.data.model.UserRole
+import com.example.ui.components.EduNexQrCode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -171,5 +175,78 @@ class Phase4UnitTest {
         assertTrue(csvAtt.contains("Aarav Sharma"))
         val csvFees = Phase4Analytics.buildFeeReportCsv(classFees)
         assertTrue(csvFees.contains("Class,Invoices,TotalBilledINR"))
+    }
+
+    @Test
+    fun qrCodeEncodeAndVerificationDetectsValidTamperedAndCrossCampusPasses() {
+        val school = School(id = "school_bvm", joinCode = "BVM101", schoolName = "Bharat Vidya Mandir", academicYear = "2026-27")
+        val studentPayload = EduNexQrCode.buildStudentQrPayload(
+            schoolId = school.id,
+            schoolCode = school.joinCode,
+            studentId = "s1",
+            admissionNo = "ADM-1",
+            academicYear = "2026-27",
+            cardSerial = "ID-BVM101-ADM-1"
+        )
+        assertTrue(studentPayload.startsWith("EDUNEX|V1|STUDENT|school_bvm|BVM101|s1|ADM-1|2026-27|"))
+        val matrix = EduNexQrCode.encode(studentPayload)
+        assertTrue(matrix.size >= 21)
+        assertEquals(matrix.size * matrix.size, matrix.modules.size)
+
+        val okStudent = EduNexQrCode.verifyQrPayload(
+            rawInput = studentPayload,
+            school = school,
+            students = sampleStudents,
+            receipts = emptyList(),
+            idCards = emptyList()
+        )
+        assertTrue(okStudent.isValidFormat)
+        assertTrue(okStudent.isChecksumValid)
+        assertTrue(okStudent.isMatchedInSchool)
+        assertTrue(okStudent.headline.contains("Aarav Sharma"))
+
+        val tampered = studentPayload.replace("ADM-1", "ADM-9")
+        val badChecksum = EduNexQrCode.verifyQrPayload(
+            rawInput = tampered,
+            school = school,
+            students = sampleStudents,
+            receipts = emptyList(),
+            idCards = emptyList()
+        )
+        assertFalse(badChecksum.isChecksumValid)
+        assertFalse(badChecksum.isMatchedInSchool)
+
+        val receipt = FeePaymentRecord(
+            id = "pay_1",
+            schoolId = school.id,
+            feeId = "f1",
+            feeTitle = "Term 1 Tuition",
+            studentId = "s1",
+            studentName = "Aarav Sharma",
+            receiptNumber = "RCP-261126-100001",
+            amountPaidInr = 4500L,
+            paymentDate = "2026-11-26"
+        )
+        val rcpPayload = EduNexQrCode.buildReceiptQrPayload(
+            schoolId = school.id,
+            schoolCode = school.joinCode,
+            receiptNumber = receipt.receiptNumber,
+            studentId = receipt.studentId,
+            amountPaidInr = receipt.amountPaidInr,
+            paymentDate = receipt.paymentDate
+        )
+        val okRcp = EduNexQrCode.verifyQrPayload(
+            rawInput = rcpPayload,
+            school = school,
+            students = sampleStudents,
+            receipts = listOf(receipt),
+            idCards = emptyList()
+        )
+        assertTrue(okRcp.isMatchedInSchool)
+        assertTrue(okRcp.headline.contains("RCP-261126-100001"))
+
+        val prefs = NotificationPrefs(enabled = true, attendanceAlerts = true, feeAlerts = false, announcements = true)
+        assertTrue(prefs.enabled)
+        assertFalse(prefs.feeAlerts)
     }
 }

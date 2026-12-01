@@ -89,6 +89,8 @@ import com.example.data.model.StudentPromotionRecord
 import com.example.data.model.StudentTransferRecord
 import com.example.data.model.UserRole
 import com.example.ui.components.BadgeTone
+import com.example.ui.components.EduNexQrCode
+import com.example.ui.components.QrCodeMatrixView
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPillBadge
 import com.example.ui.components.formatInr
@@ -417,6 +419,7 @@ fun StudentProfileScreen(
                         }
                         Button(
                             onClick = {
+                                val familyUids = (student.parentUids + listOfNotNull(student.studentUid)).distinct()
                                 onRecordIdCardIssuance(
                                     "STUDENT",
                                     student.id,
@@ -425,7 +428,7 @@ fun StudentProfileScreen(
                                     "${student.className}-${student.section} • Roll #${student.rollNumber}",
                                     student.academicYear.ifBlank { school.academicYear },
                                     student.parentPhone,
-                                    student.parentUids
+                                    familyUids
                                 ) { serial ->
                                     pendingIdCardSerial = serial
                                     saveIdCardPdfLauncher.launch("${student.admissionNo}_id_card.pdf")
@@ -499,6 +502,41 @@ fun StudentProfileScreen(
                         ProfileRow("Attendance", "${studentAttendance.size} day(s) logged • $attPct% present/late")
                         ProfileRow("Fees Paid / Pending", "${formatInr(paidInr)} / ${formatInr(pendInr)}")
                         latestCardSerial?.let { ProfileRow("Latest ID Card Serial", it) }
+                    }
+
+                    val qrSerial = latestCardSerial ?: "ID-${school.joinCode}-${student.admissionNo}"
+                    val studentQrPayload = remember(school.id, school.joinCode, student.id, student.admissionNo, student.academicYear, qrSerial) {
+                        EduNexQrCode.buildStudentQrPayload(
+                            schoolId = school.id,
+                            schoolCode = school.joinCode,
+                            studentId = student.id,
+                            admissionNo = student.admissionNo,
+                            academicYear = student.academicYear.ifBlank { school.academicYear },
+                            cardSerial = qrSerial
+                        )
+                    }
+                    ProfileSectionCard(title = if (isHindi) "डिजिटल QR छात्र पहचान पत्र" else "Digital Student QR Pass") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            QrCodeMatrixView(
+                                payload = studentQrPayload,
+                                label = qrSerial,
+                                size = 128.dp,
+                                modifier = Modifier.testTag("student_profile_qr_card")
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(student.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text("${student.className}-${student.section} • Adm ${student.admissionNo}", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    text = if (isHindi) "कैंपस गेट और पुस्तकालय सत्यापन के लिए स्कैन करें।" else "Scan at campus gate or fee desk for instant offline/online verification.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
 
                     if (canViewMedical) {

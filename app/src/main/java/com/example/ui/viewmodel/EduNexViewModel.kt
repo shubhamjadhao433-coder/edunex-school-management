@@ -113,7 +113,9 @@ class EduNexViewModel(
     }
 
     val actorUid: String get() = currentUserId
-    val isSuperAdminAccount: Boolean = repository.isVerifiedSuperAdmin()
+    private val _isSuperAdminVerified = MutableStateFlow(repository.isVerifiedSuperAdmin())
+    val isSuperAdminVerified: StateFlow<Boolean> = _isSuperAdminVerified.asStateFlow()
+    val isSuperAdminAccount: Boolean get() = _isSuperAdminVerified.value
     val todayDateKey: String = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
 
     private val _selectedTab = MutableStateFlow(MainTab.DASHBOARD)
@@ -178,13 +180,14 @@ class EduNexViewModel(
             )
 
     val subscriptionPlansState: StateFlow<UiState<List<SubscriptionPlanConfig>>> =
-        repository.observeSubscriptionPlans(currentUserId, isSuperAdminAccount)
-            .toUiStateFlow("Failed to load subscription plans")
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = UiState.Loading
-            )
+        isSuperAdminVerified.flatMapLatest { isSuper ->
+            repository.observeSubscriptionPlans(currentUserId, isSuper)
+                .toUiStateFlow("Failed to load subscription plans")
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
 
     val mySchoolsState: StateFlow<UiState<List<School>>> =
         repository.observeMySchools(currentUserId)
@@ -196,17 +199,18 @@ class EduNexViewModel(
             )
 
     val platformSchoolsState: StateFlow<UiState<List<School>>> =
-        if (isSuperAdminAccount) {
-            repository.observeAllSchoolsForSuperAdmin(currentUserId)
-                .toUiStateFlow("Failed to load platform schools")
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                    initialValue = UiState.Loading
-                )
-        } else {
-            mySchoolsState
-        }
+        isSuperAdminVerified.flatMapLatest { isSuper ->
+            if (isSuper) {
+                repository.observeAllSchoolsForSuperAdmin(currentUserId)
+                    .toUiStateFlow("Failed to load platform schools")
+            } else {
+                mySchoolsState
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
 
     val activeSchool: StateFlow<School?> =
         combine(userProfileState, mySchoolsState, platformSchoolsState) { profileState, mySchools, platformSchools ->
@@ -235,34 +239,37 @@ class EduNexViewModel(
         activeSchool.map { it?.id }.distinctUntilChanged()
 
     private val activeRoleFlow: Flow<UserRole> =
-        userProfileState.map { state ->
+        combine(userProfileState, isSuperAdminVerified) { state, isSuper ->
             val raw = (state as? UiState.Success)?.data?.activeRole
             val parsed = UserRole.fromRaw(raw)
-            if (parsed == UserRole.SUPER_ADMIN && !isSuperAdminAccount) UserRole.SCHOOL_OWNER else parsed
+            if (parsed == UserRole.SUPER_ADMIN && !isSuper) UserRole.SCHOOL_OWNER else parsed
         }.distinctUntilChanged()
 
     private val schoolAndRoleFlow: Flow<Pair<String?, UserRole>> =
         combine(activeSchoolIdFlow, activeRoleFlow) { id, role -> id to role }.distinctUntilChanged()
 
     val schoolMembersState: StateFlow<UiState<List<SchoolMembership>>> =
-        activeSchoolKeyFlow.flatMapLatest { pair ->
-            if (pair == null) flowOf(UiState.Success(emptyList()))
-            else repository.observeSchoolMembers(pair.first, pair.second, currentUserId, isSuperAdminAccount)
-                .toUiStateFlow("Failed to load campus members")
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
+        combine(activeSchoolKeyFlow, isSuperAdminVerified) { pair, isSuper -> pair to isSuper }
+            .flatMapLatest { (pair, isSuper) ->
+                if (pair == null) flowOf(UiState.Success(emptyList()))
+                else repository.observeSchoolMembers(pair.first, pair.second, currentUserId, isSuper)
+                    .toUiStateFlow("Failed to load campus members")
+            }.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
 
     val studentsState: StateFlow<UiState<List<Student>>> =
         schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
-            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
-            else if (role == UserRole.PARENT) {
-                phase3Repo.observeLinkedStudentsForParent(schoolId, currentUserId)
+            when {
+                schoolId.isNullOrBlank() -> flowOf(UiState.Success(emptyList()))
+                role == UserRole.PARENT -> phase3Repo.observeLinkedStudentsForParent(schoolId, currentUserId)
                     .toUiStateFlow("Failed to load linked students")
-            } else {
-                repository.observeStudents(schoolId, currentUserId).toUiStateFlow("Failed to load students")
+                role == UserRole.STUDENT -> repository.observeStudentsForStudent(schoolId, currentUserId)
+                    .toUiStateFlow("Failed to load student profile")
+                else -> repository.observeStudents(schoolId, currentUserId)
+                    .toUiStateFlow("Failed to load students")
             }
         }.stateIn(
             scope = viewModelScope,
@@ -452,60 +459,79 @@ class EduNexViewModel(
         )
 
     val notificationsState: StateFlow<UiState<List<SchoolNotification>>> =
-        activeSchoolIdFlow.flatMapLatest { schoolId ->
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
             if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
-            else repository.observeNotifications(schoolId, currentUserId).toUiStateFlow("Failed to load notices")
+            else {
+                val isLeadership = role in listOf(
+                    UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.SUPER_ADMIN
+                )
+                repository.observeNotifications(schoolId, currentUserId, isLeadership).toUiStateFlow("Failed to load notices")
+            }
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading
         )
 
+    val unreadNotificationCount: StateFlow<Int> =
+        notificationsState.map { st ->
+            val list = (st as? UiState.Success)?.data.orEmpty()
+            list.count { currentUserId !in it.readByUids }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = 0
+        )
+
     val platformStudentsState: StateFlow<UiState<List<Student>>> =
-        if (isSuperAdminAccount) {
-            repository.observeAllStudentsForSuperAdmin(currentUserId)
-                .toUiStateFlow("Failed to load platform students")
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                    initialValue = UiState.Loading
-                )
-        } else {
-            MutableStateFlow<UiState<List<Student>>>(UiState.Success(emptyList())).asStateFlow()
-        }
+        isSuperAdminVerified.flatMapLatest { isSuper ->
+            if (isSuper) {
+                repository.observeAllStudentsForSuperAdmin(currentUserId)
+                    .toUiStateFlow("Failed to load platform students")
+            } else {
+                flowOf(UiState.Success(emptyList()))
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
 
     val platformTeachersState: StateFlow<UiState<List<Teacher>>> =
-        if (isSuperAdminAccount) {
-            repository.observeAllTeachersForSuperAdmin(currentUserId)
-                .toUiStateFlow("Failed to load platform teachers")
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                    initialValue = UiState.Loading
-                )
-        } else {
-            MutableStateFlow<UiState<List<Teacher>>>(UiState.Success(emptyList())).asStateFlow()
-        }
+        isSuperAdminVerified.flatMapLatest { isSuper ->
+            if (isSuper) {
+                repository.observeAllTeachersForSuperAdmin(currentUserId)
+                    .toUiStateFlow("Failed to load platform teachers")
+            } else {
+                flowOf(UiState.Success(emptyList()))
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
 
     val platformFeesState: StateFlow<UiState<List<FeeRecord>>> =
-        if (isSuperAdminAccount) {
-            repository.observeAllFeesForSuperAdmin(currentUserId)
-                .toUiStateFlow("Failed to load platform payments")
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                    initialValue = UiState.Loading
-                )
-        } else {
-            MutableStateFlow<UiState<List<FeeRecord>>>(UiState.Success(emptyList())).asStateFlow()
-        }
+        isSuperAdminVerified.flatMapLatest { isSuper ->
+            if (isSuper) {
+                repository.observeAllFeesForSuperAdmin(currentUserId)
+                    .toUiStateFlow("Failed to load platform payments")
+            } else {
+                flowOf(UiState.Success(emptyList()))
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
 
     val auditLogsState: StateFlow<UiState<List<AuditLog>>> =
-        mySchoolsState
-            .map { (it as? UiState.Success)?.data?.any { s -> s.ownerId == currentUserId } == true }
-            .distinctUntilChanged()
-            .flatMapLatest { isOwner ->
-                repository.observeAuditLogs(currentUserId, isSuperAdminAccount, isOwner)
+        combine(
+            mySchoolsState.map { (it as? UiState.Success)?.data?.any { s -> s.ownerId == currentUserId } == true }.distinctUntilChanged(),
+            isSuperAdminVerified
+        ) { isOwner, isSuper -> isOwner to isSuper }
+            .flatMapLatest { (isOwner, isSuper) ->
+                repository.observeAuditLogs(currentUserId, isSuper, isOwner)
                     .toUiStateFlow("Failed to load audit logs")
             }
             .stateIn(
@@ -515,21 +541,32 @@ class EduNexViewModel(
             )
 
     val supportTicketsState: StateFlow<UiState<List<SupportTicket>>> =
-        repository.observeSupportTickets(currentUserId, isSuperAdminAccount)
-            .toUiStateFlow("Failed to load support tickets")
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = UiState.Loading
-            )
+        isSuperAdminVerified.flatMapLatest { isSuper ->
+            repository.observeSupportTickets(currentUserId, isSuper)
+                .toUiStateFlow("Failed to load support tickets")
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
 
     init {
         viewModelScope.launch {
+            _isSuperAdminVerified.value = repository.isVerifiedSuperAdminAsync()
             val currentSettings = appSettings.value
             repository.ensureUserProfile(
                 languageCode = currentSettings.language.code,
                 darkMode = currentSettings.darkMode
-            ).onFailure { err ->
+            ).onSuccess { profile ->
+                profile.notificationPrefs?.let { prefs ->
+                    preferences.setNotificationPrefs(
+                        enabled = prefs.enabled,
+                        attendanceAlerts = prefs.attendanceAlerts,
+                        feeAlerts = prefs.feeAlerts,
+                        announcements = prefs.announcements
+                    )
+                }
+            }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.localizedMessage ?: "Profile sync failed")
             }
         }
@@ -1047,6 +1084,43 @@ class EduNexViewModel(
         }
     }
 
+    fun markNotificationRead(schoolId: String, notification: SchoolNotification) {
+        viewModelScope.launch {
+            repository.markNotificationRead(schoolId, notification)
+        }
+    }
+
+    fun markAllNotificationsRead(schoolId: String, notifications: List<SchoolNotification>) {
+        viewModelScope.launch {
+            repository.markAllNotificationsRead(schoolId, notifications)
+                .onSuccess { count ->
+                    if (count > 0) _snackbarEvents.tryEmit("Marked $count alert(s) as read")
+                }
+        }
+    }
+
+    fun updateNotificationPrefs(
+        enabled: Boolean,
+        attendanceAlerts: Boolean,
+        feeAlerts: Boolean,
+        announcements: Boolean
+    ) {
+        viewModelScope.launch {
+            preferences.setNotificationPrefs(enabled, attendanceAlerts, feeAlerts, announcements)
+            repository.updateNotificationPrefs(enabled, attendanceAlerts, feeAlerts, announcements)
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to sync notification preferences") }
+        }
+    }
+
+    fun syncOverdueFeeReminders(school: School, fees: List<FeeRecord>) {
+        viewModelScope.launch {
+            val count = phase4Repo.syncOverdueFeeReminders(school, fees, todayDateKey)
+            if (count > 0) {
+                _snackbarEvents.tryEmit("Sent $count overdue fee reminder(s)")
+            }
+        }
+    }
+
     fun raiseSupportTicket(schoolId: String, schoolName: String, subject: String, description: String) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -1503,12 +1577,13 @@ class EduNexViewModel(
         academicYear: String,
         contactPhone: String,
         parentUids: List<String> = emptyList(),
+        studentUid: String? = null,
         onIssued: (String) -> Unit = {}
     ) {
         viewModelScope.launch {
             phase3Repo.recordIdCardIssuance(
                 school, personType, personId, personName, identifierCode,
-                subtitle, academicYear, contactPhone, parentUids
+                subtitle, academicYear, contactPhone, parentUids, studentUid
             ).onSuccess { serial ->
                 _snackbarEvents.tryEmit("ID Card issued: $serial")
                 onIssued(serial)
@@ -1667,6 +1742,7 @@ class EduNexViewModel(
         referenceNumber: String?,
         remarks: String?,
         recordedByName: String,
+        clientRequestId: String? = null,
         onReceiptIssued: (FeePaymentRecord) -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -1677,7 +1753,7 @@ class EduNexViewModel(
             _isBusy.value = true
             phase4Repo.recordFeePaymentAndIssueReceipt(
                 school, fee, student, amountPaidInr, paymentDate,
-                paymentMethod, customMethodName, referenceNumber, remarks, recordedByName
+                paymentMethod, customMethodName, referenceNumber, remarks, recordedByName, clientRequestId
             ).onSuccess { payment ->
                 _snackbarEvents.tryEmit("Receipt ${payment.receiptNumber} issued (₹${payment.amountPaidInr})")
                 onReceiptIssued(payment)

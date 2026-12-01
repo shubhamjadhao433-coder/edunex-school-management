@@ -202,7 +202,12 @@ data class AppStrings(
     val assignFeesBtn: String,
     val printReceiptBtn: String,
     val downloadPdfBtn: String,
-    val exportCsvBtn: String
+    val exportCsvBtn: String,
+    val verifyQrPassBtn: String,
+    val digitalIdCardTitle: String,
+    val notificationsPrefsTitle: String,
+    val markAllReadBtn: String,
+    val unreadAlertsLabel: String
 )
 
 val EnglishStrings = AppStrings(
@@ -395,7 +400,12 @@ val EnglishStrings = AppStrings(
     assignFeesBtn = "Assign Fees",
     printReceiptBtn = "Print Receipt",
     downloadPdfBtn = "Download PDF",
-    exportCsvBtn = "Export CSV"
+    exportCsvBtn = "Export CSV",
+    verifyQrPassBtn = "Verify QR Pass",
+    digitalIdCardTitle = "Digital Student ID Card",
+    notificationsPrefsTitle = "Notification Preferences",
+    markAllReadBtn = "Mark All Read",
+    unreadAlertsLabel = "Unread"
 )
 
 val HindiStrings = AppStrings(
@@ -588,7 +598,12 @@ val HindiStrings = AppStrings(
     assignFeesBtn = "फीस आवंटित करें",
     printReceiptBtn = "रसीद प्रिंट करें",
     downloadPdfBtn = "PDF डाउनलोड",
-    exportCsvBtn = "CSV निर्यात"
+    exportCsvBtn = "CSV निर्यात",
+    verifyQrPassBtn = "QR पास सत्यापित करें",
+    digitalIdCardTitle = "डिजिटल छात्र पहचान पत्र",
+    notificationsPrefsTitle = "सूचना प्राथमिकताएँ",
+    markAllReadBtn = "सभी पढ़ा हुआ चिह्नित करें",
+    unreadAlertsLabel = "अपठित"
 )
 
 val LocalAppStrings = compositionLocalOf { EnglishStrings }

@@ -69,6 +69,13 @@ export interface TimestampLike {
   toDate?: () => Date;
 }
 
+export interface NotificationPreferences {
+  announcements: boolean;
+  feeAlerts: boolean;
+  attendanceAlerts: boolean;
+  verificationAlerts: boolean;
+}
+
 export interface UserProfile {
   id: string;
   userId: string;
@@ -80,6 +87,7 @@ export interface UserProfile {
   activeRole: UserRole;
   language: "en" | "hi";
   darkMode: boolean;
+  notificationPrefs?: Partial<NotificationPreferences> | null;
   createdAt?: TimestampLike | null;
   updatedAt?: TimestampLike | null;
 }
@@ -164,6 +172,7 @@ export interface Student {
   parentName: string;
   parentPhone: string;
   parentEmail?: string | null;
+  studentUid?: string | null;
   parentUid?: string | null;
   parentUids: string[];
   academicYearId: string;
@@ -405,6 +414,7 @@ export interface AttendanceRecord {
   markedByUid?: string;
   markedByName: string;
   markedByRole?: string;
+  studentUid?: string | null;
   parentUid?: string | null;
   parentUids?: string[];
 }
@@ -453,6 +463,7 @@ export interface FeeStructure {
 export interface FeeRecord {
   id: string;
   schoolId: string;
+  schoolOwnerId?: string;
   studentId: string;
   studentName: string;
   className: string;
@@ -475,6 +486,7 @@ export interface FeeRecord {
   receiptNumber?: string | null;
   paymentMethod?: string | null;
   paymentReference?: string | null;
+  studentUid?: string | null;
   parentUid?: string | null;
   parentUids?: string[];
 }
@@ -505,6 +517,8 @@ export interface FeePaymentRecord {
   recordedByUid: string;
   recordedByName: string;
   schoolName: string;
+  clientRequestId?: string | null;
+  studentUid?: string | null;
   parentUid?: string | null;
   parentUids?: string[];
 }
@@ -517,6 +531,11 @@ export interface SchoolNotification {
   category: NotificationCategory;
   targetRole: string;
   senderName: string;
+  targetUids?: string[];
+  studentId?: string | null;
+  dedupKey?: string | null;
+  readByUids?: string[];
+  deepLinkSection?: string | null;
   createdAt?: TimestampLike | null;
 }
 

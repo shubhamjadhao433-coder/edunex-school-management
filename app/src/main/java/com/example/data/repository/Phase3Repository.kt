@@ -490,7 +490,7 @@ class Phase3Repository(
             // Deterministic Year Enrollment record
             val enrollmentId = Phase3Validator.deterministicEnrollmentId(docRef.id, resolvedYearId)
             val enrollmentRef = schoolDoc(school.id).collection("student_enrollments").document(enrollmentId)
-            val enrollmentAccessible = (accessible + (editingStudent?.parentUids ?: emptyList())).distinct().take(50)
+            val enrollmentAccessible = (accessible + (editingStudent?.parentUids ?: emptyList()) + listOfNotNull(editingStudent?.studentUid)).distinct().take(50)
             batch.set(
                 enrollmentRef,
                 mapOf(
@@ -1756,14 +1756,15 @@ class Phase3Repository(
         subtitle: String,
         academicYear: String,
         contactPhone: String,
-        parentUids: List<String> = emptyList()
+        parentUids: List<String> = emptyList(),
+        studentUid: String? = null
     ): Result<String> {
         val cardId = "${personType.lowercase(Locale.ROOT)}_$personId"
         val ref = schoolDoc(school.id).collection("student_id_cards").document(cardId)
         return try {
             val uid = requireUserId()
             val serial = "ID-${school.joinCode}-${(10000..99999).random()}"
-            val accessible = (staffAccessibleUids(school, uid) + parentUids).distinct().take(50)
+            val accessible = (staffAccessibleUids(school, uid) + parentUids + listOfNotNull(studentUid?.takeIf { it.isNotBlank() })).distinct().take(50)
             ref.set(
                 mapOf(
                     "schoolId" to school.id,

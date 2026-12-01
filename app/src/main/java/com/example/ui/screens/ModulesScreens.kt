@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
@@ -40,6 +41,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,9 +61,12 @@ import com.example.data.model.FeeRecord
 import com.example.data.model.FeeStatus
 import com.example.data.model.NotificationCategory
 import com.example.data.model.School
+import com.example.data.model.SchoolNavSection
 import com.example.data.model.SchoolNotification
 import com.example.data.model.Student
 import com.example.data.model.Teacher
+import com.example.data.model.UserRole
+import com.example.data.preferences.AppSettings
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.BadgeTone
 import com.example.ui.components.EmptyStateCard
@@ -817,18 +822,53 @@ fun NoticesScreen(
     isHindi: Boolean,
     notifications: List<SchoolNotification>,
     senderName: String,
-    onPublishNotice: (title: String, message: String, category: NotificationCategory, targetRole: String, senderName: String) -> Unit
+    onPublishNotice: (title: String, message: String, category: NotificationCategory, targetRole: String, senderName: String) -> Unit,
+    actorUid: String = "",
+    activeRole: UserRole = UserRole.SCHOOL_OWNER,
+    appSettings: AppSettings = AppSettings(),
+    hasDeviceNotificationPermission: Boolean = true,
+    onRequestDeviceNotificationPermission: () -> Unit = {},
+    onMarkRead: (SchoolNotification) -> Unit = {},
+    onMarkAllRead: () -> Unit = {},
+    onOpenDeepLink: (SchoolNavSection) -> Unit = {},
+    onUpdatePrefs: (enabled: Boolean, attendance: Boolean, fees: Boolean, announcements: Boolean) -> Unit = { _, _, _, _ -> }
 ) {
     val strings = LocalAppStrings.current
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showPrefsDialog by remember { mutableStateOf(false) }
+    var selectedCategoryFilter by remember { mutableStateOf("ALL") }
+    var unreadOnly by remember { mutableStateOf(false) }
+
+    val canPublishNotice = activeRole in listOf(
+        UserRole.SCHOOL_OWNER,
+        UserRole.SCHOOL_ADMIN,
+        UserRole.PRINCIPAL,
+        UserRole.TEACHER,
+        UserRole.ACCOUNTANT,
+        UserRole.SUPER_ADMIN
+    )
+
+    val unreadCount = remember(notifications, actorUid) {
+        if (actorUid.isBlank()) 0 else notifications.count { actorUid !in it.readByUids }
+    }
+
+    val filteredNotices = remember(notifications, selectedCategoryFilter, unreadOnly, actorUid) {
+        notifications.filter { n ->
+            val catOk = selectedCategoryFilter == "ALL" || n.category == selectedCategoryFilter
+            val unreadOk = !unreadOnly || (actorUid.isNotBlank() && actorUid !in n.readByUids)
+            catOk && unreadOk
+        }
+    }
 
     Scaffold(
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showCreateDialog = true },
-                modifier = Modifier.testTag("add_notice_button")
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = strings.sendNotice)
+            if (canPublishNotice) {
+                FloatingActionButton(
+                    onClick = { showCreateDialog = true },
+                    modifier = Modifier.testTag("add_notice_button")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = strings.sendNotice)
+                }
             }
         }
     ) { padding ->
@@ -840,21 +880,103 @@ fun NoticesScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(modifier = Modifier.widthIn(max = 920.dp)) {
-                Spacer(modifier = Modifier.height(12.dp))
-                if (notifications.isEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${strings.navNotices} (${filteredNotices.size}) • ${strings.unreadAlertsLabel}: $unreadCount",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (unreadCount > 0) {
+                            OutlinedButton(
+                                onClick = onMarkAllRead,
+                                modifier = Modifier.testTag("notices_mark_all_read_button")
+                            ) {
+                                Icon(Icons.Filled.DoneAll, contentDescription = strings.markAllReadBtn, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(strings.markAllReadBtn)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { showPrefsDialog = true },
+                            modifier = Modifier.testTag("notices_prefs_button")
+                        ) {
+                            Text(if (isHindi) "सेटिंग्स" else "Alert Prefs")
+                        }
+                    }
+                }
+                if (!hasDeviceNotificationPermission) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (isHindi) "डिवाइस नोटिफ़िकेशन अनुमति बंद है।" else "Device notifications are off.",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = onRequestDeviceNotificationPermission) {
+                                Text(if (isHindi) "अनुमति दें" else "Enable")
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("ALL", "ANNOUNCEMENT", "FEE_ALERT", "ATTENDANCE").forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategoryFilter == cat,
+                            onClick = { selectedCategoryFilter = cat },
+                            label = { Text(cat.replace("_", " ")) }
+                        )
+                    }
+                    FilterChip(
+                        selected = unreadOnly,
+                        onClick = { unreadOnly = !unreadOnly },
+                        label = { Text("${strings.unreadAlertsLabel} ($unreadCount)") }
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (filteredNotices.isEmpty()) {
                     EmptyStateCard(
                         title = strings.noRecordsTitle,
-                        subtitle = strings.noRecordsSubtitle,
-                        actionLabel = strings.sendNotice,
-                        onActionClick = { showCreateDialog = true }
+                        subtitle = if (canPublishNotice) strings.noRecordsSubtitle else "No alerts in this filter yet.",
+                        actionLabel = if (canPublishNotice) strings.sendNotice else null,
+                        onActionClick = if (canPublishNotice) ({ showCreateDialog = true }) else null
                     )
                 } else {
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(notifications, key = { it.id }) { notice ->
+                        items(filteredNotices, key = { it.id }) { notice ->
+                            val isRead = actorUid.isNotBlank() && actorUid in notice.readByUids
                             Card(
                                 shape = MaterialTheme.shapes.medium,
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isRead) MaterialTheme.colorScheme.surface
+                                    else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                ),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isRead) MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                )
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -867,18 +989,49 @@ fun NoticesScreen(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
                                             Icon(Icons.Filled.Notifications, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
                                             Text(notice.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                         }
-                                        StatusPillBadge(notice.targetRole, BadgeTone.INFO)
+                                        StatusPillBadge(notice.targetRole, if (isRead) BadgeTone.INFO else BadgeTone.WARNING)
                                     }
                                     Text(notice.message, style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        "${notice.category} • ${notice.senderName}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "${notice.category} • ${notice.senderName}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            val deepSection = notice.deepLinkSection?.let { raw ->
+                                                SchoolNavSection.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+                                            }
+                                            if (deepSection != null) {
+                                                TextButton(onClick = {
+                                                    if (!isRead) onMarkRead(notice)
+                                                    onOpenDeepLink(deepSection)
+                                                }) {
+                                                    Text(if (isHindi) "खोलें" else "Open")
+                                                }
+                                            }
+                                            if (!isRead && actorUid.isNotBlank()) {
+                                                TextButton(onClick = { onMarkRead(notice) }) {
+                                                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                    Spacer(modifier = Modifier.width(3.dp))
+                                                    Text(if (isHindi) "पढ़ा" else "Mark Read")
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -889,7 +1042,46 @@ fun NoticesScreen(
         }
     }
 
-    if (showCreateDialog) {
+    if (showPrefsDialog) {
+        var enabled by remember(appSettings) { mutableStateOf(appSettings.notificationsEnabled) }
+        var attAlerts by remember(appSettings) { mutableStateOf(appSettings.attendanceAlerts) }
+        var feeAlerts by remember(appSettings) { mutableStateOf(appSettings.feeAlerts) }
+        var announceAlerts by remember(appSettings) { mutableStateOf(appSettings.announcements) }
+
+        AlertDialog(
+            onDismissRequest = { showPrefsDialog = false },
+            title = { Text(strings.notificationsPrefsTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (isHindi) "सभी सूचनाएँ सक्षम" else "Master Notifications")
+                        Switch(checked = enabled, onCheckedChange = { enabled = it })
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (isHindi) "उपस्थिति अलर्ट (अनुपस्थित/विलंब)" else "Attendance Alerts (Absent/Late)")
+                        Switch(checked = attAlerts, enabled = enabled, onCheckedChange = { attAlerts = it })
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (isHindi) "फीस व रसीद अलर्ट" else "Fee & Receipt Alerts")
+                        Switch(checked = feeAlerts, enabled = enabled, onCheckedChange = { feeAlerts = it })
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (isHindi) "स्कूल घोषणाएँ" else "Campus Announcements")
+                        Switch(checked = announceAlerts, enabled = enabled, onCheckedChange = { announceAlerts = it })
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onUpdatePrefs(enabled, attAlerts, feeAlerts, announceAlerts)
+                    showPrefsDialog = false
+                }) { Text(strings.save) }
+            },
+            dismissButton = { TextButton(onClick = { showPrefsDialog = false }) { Text(strings.cancel) } }
+        )
+    }
+
+    if (showCreateDialog && canPublishNotice) {
         var title by remember { mutableStateOf("") }
         var message by remember { mutableStateOf("") }
         var category by remember { mutableStateOf(NotificationCategory.ANNOUNCEMENT) }

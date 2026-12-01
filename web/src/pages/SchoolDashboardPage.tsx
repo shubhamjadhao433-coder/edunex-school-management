@@ -1,15 +1,20 @@
 import React, { useMemo, useState } from "react";
-import { BellPlus, CheckCircle2, Database, IndianRupee, Save } from "lucide-react";
+import { BellPlus, Check, CheckCheck, CheckCircle2, Database, ExternalLink, IndianRupee, QrCode, Save } from "lucide-react";
+import { QrCodeSvgCard } from "../components/QrCodeCard";
+import { buildStudentQrPayload } from "../lib/qrMatrix";
 import { t, type AppLang } from "../i18n/strings";
 import {
   computeSchoolAdminKpis,
+  effectivePaidAmountInr,
   netPayableInr,
   USER_ROLES,
   type AttendanceRecord,
   type AttendanceStatus,
+  type FeePaymentRecord,
   type FeeRecord,
   type MembershipStatus,
   type NotificationCategory,
+  type NotificationPreferences,
   type School,
   type SchoolClass,
   type SchoolMembership,
@@ -18,6 +23,7 @@ import {
   type Student,
   type SupportTicket,
   type Teacher,
+  type UserProfile,
   type UserRole,
 } from "../types/edunex";
 
@@ -77,6 +83,12 @@ interface SchoolDashboardPageProps {
     notificationsEnabled: boolean;
   }) => Promise<void>;
   onCreateTicket: (subject: string, description: string) => Promise<void>;
+  currentUid?: string | null;
+  profile?: UserProfile | null;
+  feePayments?: FeePaymentRecord[];
+  onMarkNotificationRead?: (notificationId: string) => Promise<void>;
+  onMarkAllNotificationsRead?: () => Promise<void>;
+  onUpdateNotificationPrefs?: (prefs: NotificationPreferences) => Promise<void>;
 }
 
 export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
@@ -103,6 +115,12 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
   onUpdateMember,
   onUpdateSettings,
   onCreateTicket,
+  currentUid = null,
+  profile = null,
+  feePayments = [],
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
+  onUpdateNotificationPrefs,
 }) => {
   const today = new Date().toISOString().slice(0, 10);
   const [dateKey, setDateKey] = useState(today);
@@ -121,6 +139,9 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
     category: "ANNOUNCEMENT" as NotificationCategory,
     targetRole: "ALL",
   });
+  const [notifCategoryFilter, setNotifCategoryFilter] = useState<"ALL" | NotificationCategory>("ALL");
+  const [notifUnreadOnly, setNotifUnreadOnly] = useState(false);
+  const [notifBusy, setNotifBusy] = useState(false);
   const [ticketForm, setTicketForm] = useState({ subject: "", description: "" });
   const [settingsForm, setSettingsForm] = useState(() => ({
     schoolName: school?.schoolName || "",
@@ -354,52 +375,249 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
   }
 
   if (section === "NOTIFICATIONS") {
+    const prefs: NotificationPreferences = {
+      announcements: profile?.notificationPrefs?.announcements ?? true,
+      feeAlerts: profile?.notificationPrefs?.feeAlerts ?? true,
+      attendanceAlerts: profile?.notificationPrefs?.attendanceAlerts ?? true,
+      verificationAlerts: profile?.notificationPrefs?.verificationAlerts ?? true,
+    };
+    const isReadByMe = (n: SchoolNotification) =>
+      Boolean(currentUid && (n.readByUids || []).includes(currentUid));
+    const unreadCount = currentUid ? notifications.filter((n) => !isReadByMe(n)).length : 0;
+    const filteredNotifs = notifications.filter((n) => {
+      if (notifCategoryFilter !== "ALL" && n.category !== notifCategoryFilter) return false;
+      if (notifUnreadOnly && isReadByMe(n)) return false;
+      return true;
+    });
+
+    const togglePref = async (key: keyof NotificationPreferences) => {
+      if (!onUpdateNotificationPrefs) return;
+      setNotifBusy(true);
+      try {
+        await onUpdateNotificationPrefs({ ...prefs, [key]: !prefs[key] });
+      } finally {
+        setNotifBusy(false);
+      }
+    };
+
+    const resolveDeepLinkRoute = (deepLink?: string | null): string | null => {
+      if (!deepLink) return null;
+      if (deepLink === "FEES") return "/dashboard/fees";
+      if (deepLink === "ATTENDANCE") return "/dashboard/attendance";
+      if (deepLink === "STUDENTS") return "/dashboard/students";
+      if (deepLink === "PROFILE") return "/dashboard/profile";
+      return null;
+    };
+
     return (
-      <div className="grid-2">
-        {isLeadership && (
-          <div className="card">
-            <h3 style={{ marginTop: 0 }}>Publish Announcement</h3>
-            <form
-              style={{ display: "flex", flexDirection: "column", gap: 10 }}
-              onSubmit={async (e) => {
-                e.preventDefault();
-                await onPublishNotification(notifForm);
-                setNotifForm({ ...notifForm, title: "", message: "" });
-              }}
-            >
-              <input
-                className="input"
-                required
-                placeholder="Title"
-                value={notifForm.title}
-                onChange={(e) => setNotifForm({ ...notifForm, title: e.target.value })}
-              />
-              <textarea
-                className="textarea"
-                required
-                rows={4}
-                placeholder="Announcement message"
-                value={notifForm.message}
-                onChange={(e) => setNotifForm({ ...notifForm, message: e.target.value })}
-              />
-              <button type="submit" className="btn btn-primary">
-                <BellPlus size={15} /> Publish
-              </button>
-            </form>
-          </div>
-        )}
-        <div className="card">
-          <h3 style={{ marginTop: 0 }}>Campus Notifications</h3>
-          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {notifications.map((n) => (
-              <div key={n.id} style={{ padding: 12, borderRadius: 10, background: "var(--surface-alt)" }}>
-                <strong>{n.title}</strong>
-                <p style={{ margin: "4px 0", fontSize: 13 }}>{n.message}</p>
-                <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
-                  {n.category} • By {n.senderName}
+      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className={isLeadership ? "grid-2" : undefined}>
+          {isLeadership && (
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>Publish Announcement</h3>
+              <form
+                style={{ display: "flex", flexDirection: "column", gap: 10 }}
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  await onPublishNotification(notifForm);
+                  setNotifForm({ ...notifForm, title: "", message: "" });
+                }}
+              >
+                <div className="grid-2">
+                  <select
+                    className="select"
+                    value={notifForm.category}
+                    onChange={(e) => setNotifForm({ ...notifForm, category: e.target.value as NotificationCategory })}
+                  >
+                    <option value="ANNOUNCEMENT">ANNOUNCEMENT</option>
+                    <option value="FEE_ALERT">FEE_ALERT</option>
+                    <option value="ATTENDANCE">ATTENDANCE</option>
+                    <option value="VERIFICATION">VERIFICATION</option>
+                  </select>
+                  <select
+                    className="select"
+                    value={notifForm.targetRole}
+                    onChange={(e) => setNotifForm({ ...notifForm, targetRole: e.target.value })}
+                  >
+                    <option value="ALL">All Campus Roles</option>
+                    <option value="PARENT">Parents</option>
+                    <option value="STUDENT">Students</option>
+                    <option value="TEACHER">Teachers</option>
+                    <option value="ACCOUNTANT">Accountants</option>
+                  </select>
                 </div>
+                <input
+                  className="input"
+                  required
+                  placeholder="Title"
+                  value={notifForm.title}
+                  onChange={(e) => setNotifForm({ ...notifForm, title: e.target.value })}
+                />
+                <textarea
+                  className="textarea"
+                  required
+                  rows={4}
+                  placeholder="Announcement message"
+                  value={notifForm.message}
+                  onChange={(e) => setNotifForm({ ...notifForm, message: e.target.value })}
+                />
+                <button type="submit" className="btn btn-primary">
+                  <BellPlus size={15} /> Publish
+                </button>
+              </form>
+            </div>
+          )}
+
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>{t(lang, "alertPrefs")}</h3>
+            <p style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 0 }}>
+              Choose which real-time alert categories appear highlighted in your campus inbox.
+            </p>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
+              {(
+                [
+                  { key: "announcements", label: "Announcements & Circulars" },
+                  { key: "feeAlerts", label: "Fee & Receipt Alerts" },
+                  { key: "attendanceAlerts", label: "Attendance Alerts" },
+                  { key: "verificationAlerts", label: "Campus & Role Approvals" },
+                ] as const
+              ).map((item) => (
+                <label
+                  key={item.key}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    padding: 10,
+                    borderRadius: 10,
+                    background: "var(--surface-alt)",
+                    cursor: onUpdateNotificationPrefs ? "pointer" : "default",
+                    fontSize: 13,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={prefs[item.key]}
+                    disabled={notifBusy || !onUpdateNotificationPrefs}
+                    onChange={() => togglePref(item.key)}
+                  />
+                  <span>{item.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="card">
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
+            <div>
+              <h3 style={{ margin: 0 }}>Campus Notifications</h3>
+              <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                {unreadCount} {t(lang, "unreadAlerts")} • Showing {filteredNotifs.length} of {notifications.length}
               </div>
+            </div>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+              <button
+                type="button"
+                className={`btn btn-sm ${notifUnreadOnly ? "btn-primary" : ""}`}
+                onClick={() => setNotifUnreadOnly((v) => !v)}
+              >
+                {notifUnreadOnly ? "Showing Unread" : "Unread Only"}
+              </button>
+              {unreadCount > 0 && onMarkAllNotificationsRead && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={notifBusy}
+                  onClick={async () => {
+                    setNotifBusy(true);
+                    try {
+                      await onMarkAllNotificationsRead();
+                    } finally {
+                      setNotifBusy(false);
+                    }
+                  }}
+                >
+                  <CheckCheck size={14} /> {t(lang, "markAllRead")}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
+            {(["ALL", "ANNOUNCEMENT", "FEE_ALERT", "ATTENDANCE", "VERIFICATION"] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`btn btn-sm ${notifCategoryFilter === cat ? "btn-primary" : ""}`}
+                onClick={() => setNotifCategoryFilter(cat)}
+              >
+                {cat}
+              </button>
             ))}
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {filteredNotifs.length === 0 ? (
+              <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
+                No notifications match the selected filter.
+              </p>
+            ) : (
+              filteredNotifs.map((n) => {
+                const read = isReadByMe(n);
+                const targetRoute = resolveDeepLinkRoute(n.deepLinkSection);
+                return (
+                  <div
+                    key={n.id}
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      background: read ? "var(--surface-alt)" : "var(--surface)",
+                      border: read ? "1px solid var(--border)" : "1px solid var(--primary)",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, flexWrap: "wrap" }}>
+                      <div>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                          <strong>{n.title}</strong>
+                          <span className="badge badge-primary">{n.category}</span>
+                          {!read && currentUid && <span className="badge badge-warn">UNREAD</span>}
+                        </div>
+                        <p style={{ margin: "6px 0", fontSize: 13 }}>{n.message}</p>
+                        <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+                          By {n.senderName} • Target: {n.targetRole}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        {targetRoute && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={async () => {
+                              if (!read && onMarkNotificationRead) {
+                                await onMarkNotificationRead(n.id).catch(() => {});
+                              }
+                              navigate(targetRoute);
+                            }}
+                          >
+                            <ExternalLink size={13} /> Open Module
+                          </button>
+                        )}
+                        {!read && currentUid && onMarkNotificationRead && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => onMarkNotificationRead(n.id)}
+                          >
+                            <Check size={13} /> Mark Read
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
         </div>
       </div>
@@ -621,6 +839,149 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
     );
   }
 
+  const isStudentPortal = activeRole === "STUDENT";
+  const isParentPortal = activeRole === "PARENT";
+  const isStudentOrParent = isStudentPortal || isParentPortal;
+  const isTeacherPortal = activeRole === "TEACHER";
+  const primaryStudent = students[0] || null;
+  const studentAttendanceTotal = attendance.length;
+  const studentAttendancePresent = attendance.filter((a) => a.status === "PRESENT" || a.status === "LATE").length;
+  const studentTotalPaid = fees.reduce((sum, f) => sum + effectivePaidAmountInr(f), 0);
+
+  if (isStudentOrParent) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+          <div>
+            <h2 style={{ margin: 0 }}>{school.schoolName}</h2>
+            <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
+              {isStudentPortal
+                ? lang === "hi"
+                  ? "मेरा छात्र पोर्टल और डिजिटल आईडी कार्ड"
+                  : "Student Self-Service Portal & Digital ID"
+                : lang === "hi"
+                ? "अभिभावक पोर्टल — उपस्थिति, फीस और रसीदें"
+                : "Parent Family Portal — Children Attendance, Fees & Receipts"}{" "}
+              • {school.academicYear}
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => navigate(`/dashboard/students/${primaryStudent?.id || "me"}`)}
+            >
+              <QrCode size={15} /> {isStudentPortal ? t(lang, "myIdCard") : "Child Digital ID"}
+            </button>
+            <button type="button" className="btn" onClick={() => navigate("/dashboard/fees")}>
+              Fees & Receipts
+            </button>
+          </div>
+        </div>
+
+        <div className="kpi-grid">
+          <div className="kpi-card">
+            <span className="kpi-label">{isStudentPortal ? "My Profile" : "Linked Children"}</span>
+            <span className="kpi-value">{students.length}</span>
+          </div>
+          <div className="kpi-card">
+            <span className="kpi-label">Attendance Recorded</span>
+            <span className="kpi-value">
+              {studentAttendancePresent} / {studentAttendanceTotal}
+            </span>
+          </div>
+          <div className="kpi-card">
+            <span className="kpi-label">Fees Paid</span>
+            <span className="kpi-value">₹{studentTotalPaid.toLocaleString("en-IN")}</span>
+          </div>
+          <div className="kpi-card">
+            <span className="kpi-label">Pending Fees</span>
+            <span className="kpi-value">₹{kpis.pendingFeesInr.toLocaleString("en-IN")}</span>
+          </div>
+          <div className="kpi-card">
+            <span className="kpi-label">Issued Receipts</span>
+            <span className="kpi-value">{feePayments.length}</span>
+          </div>
+          <div className="kpi-card">
+            <span className="kpi-label">Campus Alerts</span>
+            <span className="kpi-value">{notifications.length}</span>
+          </div>
+        </div>
+
+        <div className="grid-2">
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>{t(lang, "digitalIdCard")}</h3>
+            {primaryStudent ? (
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: 6, flex: 1 }}>
+                  <div style={{ fontSize: 16, fontWeight: 700 }}>{primaryStudent.fullName}</div>
+                  <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
+                    Class {primaryStudent.className}-{primaryStudent.section} • Roll #{primaryStudent.rollNumber}
+                  </div>
+                  <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
+                    Admission No: <strong>{primaryStudent.admissionNo}</strong>
+                  </div>
+                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => navigate(`/dashboard/students/${primaryStudent.id}`)}
+                    >
+                      Open Full Digital ID
+                    </button>
+                  </div>
+                </div>
+                <QrCodeSvgCard
+                  sizePx={116}
+                  label={`ID-${school.joinCode}-${primaryStudent.admissionNo}`}
+                  payload={buildStudentQrPayload({
+                    schoolId: school.id,
+                    schoolCode: school.joinCode,
+                    studentId: primaryStudent.id,
+                    admissionNo: primaryStudent.admissionNo,
+                    academicYear: primaryStudent.academicYear || school.academicYear,
+                    cardSerial: `ID-${school.joinCode}-${primaryStudent.admissionNo}`,
+                  })}
+                />
+              </div>
+            ) : (
+              <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
+                {isStudentPortal
+                  ? "Your account has been activated. Ask your School Admin to ensure your Admission Number matches your join credential so your Digital ID Card links automatically."
+                  : "No linked student records yet. Ask your School Admin to verify your Parent-Student link."}
+              </p>
+            )}
+          </div>
+
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>Quick Modules</h3>
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => navigate(`/dashboard/students/${primaryStudent?.id || "me"}`)}
+              >
+                {t(lang, "myIdCard")}
+              </button>
+              <button type="button" className="btn" onClick={() => navigate("/dashboard/attendance")}>
+                Attendance
+              </button>
+              <button type="button" className="btn" onClick={() => navigate("/dashboard/fees")}>
+                Fees & Receipts
+              </button>
+              <button type="button" className="btn" onClick={() => navigate("/dashboard/notifications")}>
+                Notifications
+              </button>
+              <button type="button" className="btn" onClick={() => navigate("/dashboard/support")}>
+                Support
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
@@ -636,8 +997,12 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
               <Database size={15} /> Initialize Starter Campus Data
             </button>
           )}
-          <button type="button" className="btn btn-primary" onClick={() => navigate("/dashboard/students")}>
-            Manage Students
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => navigate(isTeacherPortal ? "/dashboard/attendance" : "/dashboard/students")}
+          >
+            {isTeacherPortal ? "Mark Class Attendance" : "Manage Students"}
           </button>
         </div>
       </div>
@@ -663,14 +1028,18 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
             {kpis.todaysPresent} / {kpis.todaysAbsent}
           </span>
         </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Fees Collected</span>
-          <span className="kpi-value">₹{kpis.feesCollectedInr.toLocaleString("en-IN")}</span>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">Pending Fees</span>
-          <span className="kpi-value">₹{kpis.pendingFeesInr.toLocaleString("en-IN")}</span>
-        </div>
+        {canManageFees && (
+          <>
+            <div className="kpi-card">
+              <span className="kpi-label">Fees Collected</span>
+              <span className="kpi-value">₹{kpis.feesCollectedInr.toLocaleString("en-IN")}</span>
+            </div>
+            <div className="kpi-card">
+              <span className="kpi-label">Pending Fees</span>
+              <span className="kpi-value">₹{kpis.pendingFeesInr.toLocaleString("en-IN")}</span>
+            </div>
+          </>
+        )}
       </div>
 
       <div className="grid-2">
@@ -683,20 +1052,29 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
             <button type="button" className="btn" onClick={() => navigate("/dashboard/teachers")}>
               Teachers
             </button>
-            <button type="button" className="btn" onClick={() => navigate("/dashboard/staff")}>
-              Staff
-            </button>
+            {canManageFees && (
+              <button type="button" className="btn" onClick={() => navigate("/dashboard/staff")}>
+                Staff
+              </button>
+            )}
             <button type="button" className="btn" onClick={() => navigate("/dashboard/academics")}>
               Classes & Academics
             </button>
-            <button type="button" className="btn" onClick={() => navigate("/dashboard/parent-linking")}>
-              Parent Linking
-            </button>
+            {isLeadership && (
+              <button type="button" className="btn" onClick={() => navigate("/dashboard/parent-linking")}>
+                Parent Linking
+              </button>
+            )}
             <button type="button" className="btn" onClick={() => navigate("/dashboard/attendance")}>
               Attendance
             </button>
-            <button type="button" className="btn" onClick={() => navigate("/dashboard/fees")}>
-              Fees
+            {canManageFees && (
+              <button type="button" className="btn" onClick={() => navigate("/dashboard/fees")}>
+                Fees
+              </button>
+            )}
+            <button type="button" className="btn" onClick={() => navigate("/dashboard/notifications")}>
+              Notifications
             </button>
           </div>
         </div>

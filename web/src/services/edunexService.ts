@@ -4,8 +4,11 @@ import {
   collectionGroup,
   doc,
   getDoc,
+  getDocs,
+  limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -23,7 +26,6 @@ import {
   Phase4Validator,
   effectivePaidAmountInr,
   netPayableInr,
-  pendingAmountInr,
   type AcademicYear,
   type AttendanceRecord,
   type AttendanceSession,
@@ -38,6 +40,7 @@ import {
   type FeeStructure,
   type MembershipStatus,
   type NotificationCategory,
+  type NotificationPreferences,
   type ParentLinkStatus,
   type ParentStudentLink,
   type PaymentMethodType,
@@ -45,6 +48,7 @@ import {
   type School,
   type SchoolClass,
   type SchoolMembership,
+  type SchoolNotification,
   type StaffCategory,
   type StaffMember,
   type Student,
@@ -66,12 +70,44 @@ export function isVerifiedSuperAdminUser(user: User | null): boolean {
   return user.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase() && Boolean(user.emailVerified);
 }
 
+export async function resolveSuperAdminAccess(db: Firestore, user: User | null): Promise<boolean> {
+  if (!user) return false;
+  if (isVerifiedSuperAdminUser(user)) return true;
+  try {
+    const token = await user.getIdTokenResult();
+    if (token?.claims?.superAdmin === true) return true;
+  } catch {
+    // Ignore token claim lookup errors
+  }
+  try {
+    const snap = await getDoc(doc(db, "admins", user.uid));
+    return snap.exists() && snap.data()?.active !== false;
+  } catch {
+    return false;
+  }
+}
+
 function todayKey(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
 function staffAccessibleUids(school: School, actorUid: string): string[] {
   return Array.from(new Set([school.ownerId, actorUid, ...(school.memberUids || [])])).slice(0, 50);
+}
+
+function buildNotificationAccessibleUids(
+  school: School,
+  actorUid: string,
+  targetUids: string[]
+): string[] {
+  if (targetUids.length > 0) {
+    return Array.from(new Set([school.ownerId, ...targetUids.filter(Boolean)])).slice(0, 50);
+  }
+  return staffAccessibleUids(school, actorUid);
+}
+
+function cleanDedupDocId(raw: string): string {
+  return raw.trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
 }
 
 function mapDocs<T>(snap: { docs: Array<{ id: string; data: () => unknown }> }): T[] {
@@ -123,7 +159,8 @@ export async function ensureUserProfile(
   if (existing.exists()) {
     return { id: existing.id, ...(existing.data() as Omit<UserProfile, "id">) };
   }
-  const role: UserRole = isVerifiedSuperAdminUser(user) ? "SUPER_ADMIN" : "SCHOOL_OWNER";
+  const isSa = await resolveSuperAdminAccess(db, user);
+  const role: UserRole = isSa ? "SUPER_ADMIN" : "SCHOOL_OWNER";
   const displayName = (user.displayName?.trim() || "EduNex User").slice(0, 80);
   const email = (user.email?.trim() || "user@edunexone.in").slice(0, 120);
   await setDoc(ref, {
@@ -166,12 +203,27 @@ export async function updateUserWorkspace(
   if (patch.activeSchoolName !== undefined) updates.activeSchoolName = patch.activeSchoolName.slice(0, 120);
   if (patch.activeSchoolOwnerId !== undefined) updates.activeSchoolOwnerId = patch.activeSchoolOwnerId.slice(0, 128);
   if (patch.activeRole !== undefined) {
-    updates.activeRole =
-      patch.activeRole === "SUPER_ADMIN" && !isVerifiedSuperAdminUser(user) ? "SCHOOL_OWNER" : patch.activeRole;
+    if (patch.activeRole === "SUPER_ADMIN") {
+      const isSa = await resolveSuperAdminAccess(db, user);
+      updates.activeRole = isSa ? "SUPER_ADMIN" : "SCHOOL_OWNER";
+    } else {
+      updates.activeRole = patch.activeRole;
+    }
   }
   if (patch.language) updates.language = patch.language === "hi" ? "hi" : "en";
   if (patch.darkMode !== undefined) updates.darkMode = patch.darkMode;
   await updateDoc(doc(db, "users", user.uid), updates);
+}
+
+export async function updateNotificationPrefs(
+  db: Firestore,
+  user: User,
+  prefs: NotificationPreferences
+) {
+  await updateDoc(doc(db, "users", user.uid), {
+    notificationPrefs: prefs,
+    updatedAt: serverTimestamp(),
+  });
 }
 
 // ==================== REALTIME OBSERVERS ====================
@@ -268,13 +320,21 @@ export function observeSchoolSubcollection<T>(
   schoolId: string,
   subcollection: string,
   uid: string,
-  options: { filterByAccessible?: boolean; parentOnlyUid?: string; selfTeacherUid?: string; medicalAdmin?: boolean },
+  options: {
+    filterByAccessible?: boolean;
+    parentOnlyUid?: string;
+    selfStudentUid?: string;
+    selfTeacherUid?: string;
+    medicalAdmin?: boolean;
+  },
   cb: (items: T[]) => void,
   onErr: (e: Error) => void
 ): Unsubscribe {
   const col = collection(db, "schools", schoolId, subcollection);
   let q: ReturnType<typeof query> | typeof col = col;
-  if (options.parentOnlyUid) {
+  if (options.selfStudentUid) {
+    q = query(col, where("studentUid", "==", options.selfStudentUid));
+  } else if (options.parentOnlyUid) {
     q = query(col, where("parentUids", "array-contains", options.parentOnlyUid));
   } else if (options.selfTeacherUid) {
     q = query(col, where("teacherUid", "==", options.selfTeacherUid));
@@ -282,6 +342,28 @@ export function observeSchoolSubcollection<T>(
     q = query(col, where("accessibleUids", "array-contains", uid));
   }
   return onSnapshot(q, (snap) => cb(mapDocs<T>(snap)), onErr);
+}
+
+export function observeNotifications(
+  db: Firestore,
+  schoolId: string,
+  uid: string,
+  isLeadership: boolean,
+  cb: (items: SchoolNotification[]) => void,
+  onErr: (e: Error) => void
+): Unsubscribe {
+  const col = collection(db, "schools", schoolId, "notifications");
+  const q = isLeadership ? col : query(col, where("accessibleUids", "array-contains", uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const sorted = mapDocs<SchoolNotification>(snap).sort(
+        (a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)
+      );
+      cb(sorted);
+    },
+    onErr
+  );
 }
 
 export function observeParentLinks(
@@ -697,11 +779,60 @@ export async function updateSchoolMemberStatusAndRole(
   status: MembershipStatus
 ) {
   const safeRole: UserRole = role === "SUPER_ADMIN" ? "TEACHER" : role;
-  await updateDoc(doc(db, "schools", school.id, "members", memberUid), {
+  const memberRef = doc(db, "schools", school.id, "members", memberUid);
+  const memberSnap = await getDoc(memberRef);
+  await updateDoc(memberRef, {
     role: safeRole,
     status,
     updatedAt: serverTimestamp(),
   });
+
+  if (safeRole === "STUDENT" && status === "ACTIVE") {
+    const credId = String(memberSnap.data()?.credentialId || "").trim();
+    if (credId) {
+      const stuSnap = await getDocs(
+        query(
+          collection(db, "schools", school.id, "students"),
+          where("admissionNo", "==", credId),
+          limit(1)
+        )
+      );
+      const stuDoc = stuSnap.docs[0];
+      if (stuDoc) {
+        const stuId = stuDoc.id;
+        await updateDoc(stuDoc.ref, {
+          studentUid: memberUid,
+          accessibleUids: arrayUnion(memberUid),
+          updatedAt: serverTimestamp(),
+        });
+        for (const subCol of [
+          "attendance",
+          "fees",
+          "fee_payments",
+          "student_enrollments",
+          "student_id_cards",
+        ]) {
+          const matches = await getDocs(
+            query(collection(db, "schools", school.id, subCol), where("studentId", "==", stuId))
+          );
+          for (const d of matches.docs) {
+            const patch: UpdateData<DocumentData> = {
+              accessibleUids: arrayUnion(memberUid),
+              updatedAt: serverTimestamp(),
+            };
+            if (subCol !== "fee_payments" && subCol !== "student_enrollments" && subCol !== "student_id_cards") {
+              patch.studentUid = memberUid;
+            } else if (subCol === "fee_payments") {
+              await updateDoc(d.ref, { studentUid: memberUid }).catch(() => {});
+              continue;
+            }
+            await updateDoc(d.ref, patch).catch(() => {});
+          }
+        }
+      }
+    }
+  }
+
   await logAudit(db, user, {
     schoolId: school.id,
     schoolName: school.schoolName,
@@ -793,12 +924,14 @@ export async function markStudentAttendance(
   const ref = doc(db, "schools", school.id, "attendance", docId);
   const snap = await getDoc(ref);
   if (snap.exists()) {
-    await updateDoc(ref, {
+    const updates: UpdateData<DocumentData> = {
       status,
       markedByUid: user.uid,
       markedByName: markedByName.trim().slice(0, 80) || "Staff",
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (student.studentUid) updates.studentUid = student.studentUid;
+    await updateDoc(ref, updates);
   } else {
     const payload: Record<string, unknown> = {
       schoolId: school.id,
@@ -821,9 +954,25 @@ export async function markStudentAttendance(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
+    if (student.studentUid) payload.studentUid = student.studentUid;
     if (student.parentUid) payload.parentUid = student.parentUid;
     else if (parentUids[0]) payload.parentUid = parentUids[0];
     await setDoc(ref, payload);
+  }
+  if (status === "ABSENT" || status === "LATE") {
+    const targets = Array.from(
+      new Set([...parentUids, ...(student.studentUid ? [student.studentUid] : [])])
+    ).filter(Boolean);
+    await upsertTargetedNotification(db, user, school, {
+      dedupKey: `att_${student.id}_${dateKey}_DAILY`,
+      title: status === "ABSENT" ? `Absence Alert: ${student.fullName}` : `Late Arrival: ${student.fullName}`,
+      message: `${student.fullName} (${student.className}-${student.section}) was marked ${status} on ${dateKey}.`,
+      category: "ATTENDANCE",
+      targetRole: "PARENT",
+      targetUids: targets,
+      studentId: student.id,
+      deepLinkSection: "ATTENDANCE",
+    });
   }
 }
 
@@ -862,9 +1011,25 @@ export async function createFeeInvoice(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
+  if (student.studentUid) payload.studentUid = student.studentUid;
   if (student.parentUid) payload.parentUid = student.parentUid;
   else if (parentUids[0]) payload.parentUid = parentUids[0];
   await setDoc(ref, payload);
+
+  const targets = Array.from(
+    new Set([...parentUids, ...(student.studentUid ? [student.studentUid] : [])])
+  ).filter(Boolean);
+  await upsertTargetedNotification(db, user, school, {
+    dedupKey: `fee_due_${ref.id}`,
+    title: `Fee Due: ${input.title.trim()}`,
+    message: `₹${Math.max(1, Math.round(input.amountInr) - Math.max(0, Math.round(input.discountInr)) + Math.max(0, Math.round(input.lateFeeInr)))} due on ${input.dueDate.trim()} for ${student.fullName}.`,
+    category: "FEE_ALERT",
+    targetRole: "PARENT",
+    targetUids: targets,
+    studentId: student.id,
+    deepLinkSection: "FEES",
+  });
+
   await logAudit(db, user, {
     schoolId: school.id,
     schoolName: school.schoolName,
@@ -879,7 +1044,8 @@ export async function submitParentPaymentReference(
   school: School,
   fee: FeeRecord,
   paymentMethod: string,
-  paymentReference: string
+  paymentReference: string,
+  actorUser?: User | null
 ) {
   await updateDoc(doc(db, "schools", school.id, "fees", fee.id), {
     status: "AWAITING_VERIFICATION",
@@ -887,6 +1053,18 @@ export async function submitParentPaymentReference(
     paymentReference: paymentReference.trim().slice(0, 80),
     updatedAt: serverTimestamp(),
   });
+  if (actorUser) {
+    await upsertTargetedNotification(db, actorUser, school, {
+      dedupKey: `fee_ref_${fee.id}`,
+      title: `Payment Ref Submitted: ${fee.studentName}`,
+      message: `${fee.title} (${paymentMethod.trim() || "UPI"} Ref: ${paymentReference.trim()}) is awaiting finance verification.`,
+      category: "FEE_ALERT",
+      targetRole: "ACCOUNTANT",
+      targetUids: [school.ownerId],
+      studentId: fee.studentId,
+      deepLinkSection: "FEES",
+    });
+  }
 }
 
 export async function verifyAndMarkFeePaid(
@@ -896,10 +1074,9 @@ export async function verifyAndMarkFeePaid(
   fee: FeeRecord,
   paymentMethod: string
 ) {
+  const feeRef = doc(db, "schools", school.id, "fees", fee.id);
+  const paymentRef = doc(collection(db, "schools", school.id, "fee_payments"));
   const receipt = Phase4Validator.generateReceiptNumber(todayKey());
-  const net = netPayableInr(fee);
-  const remaining = pendingAmountInr(fee);
-  const payAmount = remaining > 0 ? remaining : net;
   const methodUpper = paymentMethod.toUpperCase().includes("UPI")
     ? "UPI"
     : paymentMethod.toUpperCase().includes("BANK")
@@ -908,57 +1085,87 @@ export async function verifyAndMarkFeePaid(
     ? "CHEQUE"
     : "CASH";
 
-  const batch = writeBatch(db);
-  batch.update(doc(db, "schools", school.id, "fees", fee.id), {
-    status: "PAID",
-    paidAmountInr: net,
-    lastPaymentDate: todayKey(),
-    receiptNumber: receipt,
-    paymentMethod: paymentMethod.trim().slice(0, 40) || "Cash",
-    updatedAt: serverTimestamp(),
+  const txOutcome = await runTransaction(db, async (tx) => {
+    const snap = await tx.get(feeRef);
+    const live = snap.exists() ? ({ id: snap.id, ...(snap.data() as Omit<FeeRecord, "id">) }) : fee;
+    if (live.status === "PAID") {
+      throw new Error("This invoice is already marked PAID.");
+    }
+    const net = netPayableInr(live);
+    const alreadyPaid = effectivePaidAmountInr(live);
+    const payAmount = Math.max(0, net - alreadyPaid);
+    if (payAmount <= 0) {
+      throw new Error("This invoice has zero remaining balance.");
+    }
+
+    const parentUids = Array.from(
+      new Set([...(live.parentUids || fee.parentUids || []), ...(live.parentUid ? [live.parentUid] : fee.parentUid ? [fee.parentUid] : [])])
+    );
+    const stuUid = live.studentUid || fee.studentUid || null;
+
+    tx.update(feeRef, {
+      status: "PAID",
+      paidAmountInr: net,
+      lastPaymentDate: todayKey(),
+      receiptNumber: receipt,
+      paymentMethod: paymentMethod.trim().slice(0, 40) || "Cash",
+      updatedAt: serverTimestamp(),
+    });
+
+    const paymentPayload: Record<string, unknown> = {
+      schoolId: school.id,
+      schoolOwnerId: school.ownerId,
+      accessibleUids: staffAccessibleUids(school, user.uid),
+      parentUids,
+      feeId: live.id,
+      feeTitle: live.title,
+      category: live.category || "TUITION",
+      studentId: live.studentId,
+      studentName: live.studentName,
+      admissionNo: "",
+      className: live.className,
+      section: live.section || "",
+      academicYearId: live.academicYearId || "default",
+      academicYear: live.academicYear || school.academicYear,
+      receiptNumber: receipt,
+      totalInvoiceAmountInr: net,
+      amountPaidInr: payAmount,
+      remainingBalanceInr: 0,
+      paymentDate: todayKey(),
+      paymentMethod: methodUpper,
+      recordedByUid: user.uid,
+      recordedByName: (user.displayName || user.email || "Accountant").slice(0, 80),
+      schoolName: school.schoolName,
+      createdAt: serverTimestamp(),
+    };
+    if (stuUid) paymentPayload.studentUid = stuUid;
+    if (live.parentUid || parentUids[0]) paymentPayload.parentUid = live.parentUid || parentUids[0];
+    if (live.paymentReference) paymentPayload.referenceNumber = live.paymentReference;
+    tx.set(paymentRef, paymentPayload);
+
+    return { payAmount, studentName: live.studentName, studentId: live.studentId, title: live.title, parentUids, stuUid };
   });
 
-  const parentUids = Array.from(
-    new Set([...(fee.parentUids || []), ...(fee.parentUid ? [fee.parentUid] : [])])
-  );
-  const paymentPayload: Record<string, unknown> = {
-    schoolId: school.id,
-    schoolOwnerId: school.ownerId,
-    accessibleUids: staffAccessibleUids(school, user.uid),
-    parentUids,
-    feeId: fee.id,
-    feeTitle: fee.title,
-    category: fee.category || "TUITION",
-    studentId: fee.studentId,
-    studentName: fee.studentName,
-    admissionNo: "",
-    className: fee.className,
-    section: fee.section || "",
-    academicYearId: fee.academicYearId || "default",
-    academicYear: fee.academicYear || school.academicYear,
-    receiptNumber: receipt,
-    totalInvoiceAmountInr: net,
-    amountPaidInr: payAmount,
-    remainingBalanceInr: 0,
-    paymentDate: todayKey(),
-    paymentMethod: methodUpper,
-    recordedByUid: user.uid,
-    recordedByName: (user.displayName || user.email || "Accountant").slice(0, 80),
-    schoolName: school.schoolName,
-    createdAt: serverTimestamp(),
-  };
-  if (fee.parentUid) paymentPayload.parentUid = fee.parentUid;
-  else if (parentUids[0]) paymentPayload.parentUid = parentUids[0];
-  if (fee.paymentReference) paymentPayload.referenceNumber = fee.paymentReference;
-  batch.set(doc(collection(db, "schools", school.id, "fee_payments")), paymentPayload);
+  const targets = Array.from(
+    new Set([...txOutcome.parentUids, ...(txOutcome.stuUid ? [txOutcome.stuUid] : [])])
+  ).filter(Boolean);
+  await upsertTargetedNotification(db, user, school, {
+    dedupKey: `fee_rcp_${receipt}`,
+    title: `Fee Receipt Issued: ${receipt}`,
+    message: `Paid ₹${txOutcome.payAmount.toLocaleString("en-IN")} for ${txOutcome.studentName} (${txOutcome.title}). Balance: ₹0.`,
+    category: "FEE_ALERT",
+    targetRole: "PARENT",
+    targetUids: targets,
+    studentId: txOutcome.studentId,
+    deepLinkSection: "FEES",
+  });
 
-  await batch.commit();
   await logAudit(db, user, {
     schoolId: school.id,
     schoolName: school.schoolName,
     schoolOwnerId: school.ownerId,
     action: "FEE_VERIFIED_PAID",
-    details: `Receipt ${receipt} for ${fee.studentName}`,
+    details: `Receipt ${receipt} for ${txOutcome.studentName}`,
   });
   return receipt;
 }
@@ -967,20 +1174,126 @@ export async function publishNotification(
   db: Firestore,
   user: User,
   school: School,
-  input: { title: string; message: string; category: NotificationCategory; targetRole: string }
+  input: {
+    title: string;
+    message: string;
+    category: NotificationCategory;
+    targetRole: string;
+    targetUids?: string[];
+    studentId?: string | null;
+    dedupKey?: string | null;
+    deepLinkSection?: string | null;
+  }
 ) {
-  await setDoc(doc(collection(db, "schools", school.id, "notifications")), {
+  const cleanTargets = (input.targetUids || []).filter(Boolean);
+  const docRef = input.dedupKey?.trim()
+    ? doc(db, "schools", school.id, "notifications", cleanDedupDocId(input.dedupKey))
+    : doc(collection(db, "schools", school.id, "notifications"));
+  if (input.dedupKey?.trim()) {
+    const existing = await getDoc(docRef).catch(() => null);
+    if (existing?.exists()) return;
+  }
+  const payload: Record<string, unknown> = {
     schoolId: school.id,
     schoolOwnerId: school.ownerId,
-    accessibleUids: staffAccessibleUids(school, user.uid),
-    title: input.title.trim(),
-    message: input.message.trim(),
+    accessibleUids: buildNotificationAccessibleUids(school, user.uid, cleanTargets),
+    title: input.title.trim().slice(0, 120),
+    message: input.message.trim().slice(0, 500),
     category: input.category,
     targetRole: input.targetRole,
     senderName: (user.displayName || "School Admin").slice(0, 80),
+    readByUids: [user.uid],
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
+  };
+  if (cleanTargets.length > 0) payload.targetUids = cleanTargets.slice(0, 50);
+  if (input.studentId?.trim()) payload.studentId = input.studentId.trim().slice(0, 128);
+  if (input.dedupKey?.trim()) payload.dedupKey = input.dedupKey.trim().slice(0, 120);
+  if (input.deepLinkSection?.trim()) payload.deepLinkSection = input.deepLinkSection.trim().slice(0, 40);
+  await setDoc(docRef, payload);
+}
+
+export async function upsertTargetedNotification(
+  db: Firestore,
+  user: User,
+  school: School,
+  input: {
+    dedupKey: string;
+    title: string;
+    message: string;
+    category: NotificationCategory;
+    targetRole: string;
+    targetUids: string[];
+    studentId?: string | null;
+    deepLinkSection?: string | null;
+  }
+) {
+  try {
+    await publishNotification(db, user, school, input);
+  } catch {
+    // Best-effort notification delivery should not break primary operation
+  }
+}
+
+export async function markNotificationRead(
+  db: Firestore,
+  schoolId: string,
+  notificationId: string,
+  uid: string
+) {
+  await updateDoc(doc(db, "schools", schoolId, "notifications", notificationId), {
+    readByUids: arrayUnion(uid),
+    updatedAt: serverTimestamp(),
   });
+}
+
+export async function markAllNotificationsRead(
+  db: Firestore,
+  schoolId: string,
+  notifications: SchoolNotification[],
+  uid: string
+) {
+  const unread = notifications.filter((n) => !(n.readByUids || []).includes(uid));
+  for (let i = 0; i < unread.length; i += 200) {
+    const batch = writeBatch(db);
+    unread.slice(i, i + 200).forEach((n) => {
+      batch.update(doc(db, "schools", schoolId, "notifications", n.id), {
+        readByUids: arrayUnion(uid),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  }
+}
+
+export async function syncOverdueFeeReminders(
+  db: Firestore,
+  user: User,
+  school: School,
+  fees: FeeRecord[],
+  existingNotifications: SchoolNotification[]
+) {
+  const existingKeys = new Set(existingNotifications.map((n) => n.dedupKey).filter(Boolean));
+  const today = todayKey();
+  const overdue = fees.filter((f) => Phase4Validator.isInvoiceOverdue(f, today)).slice(0, 20);
+  for (const fee of overdue) {
+    const key = `overdue_${fee.id}_${today}`;
+    if (existingKeys.has(key)) continue;
+    const targets = Array.from(
+      new Set([...(fee.parentUids || []), ...(fee.parentUid ? [fee.parentUid] : []), ...(fee.studentUid ? [fee.studentUid] : [])])
+    ).filter(Boolean);
+    const pending = Math.max(0, netPayableInr(fee) - effectivePaidAmountInr(fee));
+    await upsertTargetedNotification(db, user, school, {
+      dedupKey: key,
+      title: `Overdue Fee Reminder: ${fee.studentName}`,
+      message: `${fee.title} balance ₹${pending.toLocaleString("en-IN")} was due on ${fee.dueDate}.`,
+      category: "FEE_ALERT",
+      targetRole: "PARENT",
+      targetUids: targets,
+      studentId: fee.studentId,
+      deepLinkSection: "FEES",
+    });
+  }
 }
 
 export async function createSupportTicket(
@@ -1110,7 +1423,13 @@ export async function saveStudentFull(
   batch.set(enrollRef, {
     schoolId: school.id,
     schoolOwnerId: school.ownerId,
-    accessibleUids: Array.from(new Set([...accessible, ...(editingStudent?.parentUids || [])])).slice(0, 50),
+    accessibleUids: Array.from(
+      new Set([
+        ...accessible,
+        ...(editingStudent?.parentUids || []),
+        ...(editingStudent?.studentUid ? [editingStudent.studentUid] : []),
+      ])
+    ).slice(0, 50),
     studentId: stuRef.id,
     studentName: input.fullName.trim(),
     admissionNo: input.admissionNo.trim(),
@@ -2250,6 +2569,7 @@ export async function saveBatchStudentAttendance(
           markedByRole: input.markedByRole,
           updatedAt: serverTimestamp(),
         };
+        if (student.studentUid) updates.studentUid = student.studentUid;
         if (cleanRemarks) updates.remarks = cleanRemarks;
         batch.update(ref, updates);
       } else {
@@ -2278,6 +2598,7 @@ export async function saveBatchStudentAttendance(
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
+        if (student.studentUid) payload.studentUid = student.studentUid;
         if (student.parentUid) payload.parentUid = student.parentUid;
         else if (parentUids[0]) payload.parentUid = parentUids[0];
         if (cleanRemarks) payload.remarks = cleanRemarks;
@@ -2285,6 +2606,24 @@ export async function saveBatchStudentAttendance(
       }
     });
     await batch.commit();
+  }
+
+  for (const { student, status } of entries) {
+    if (status === "ABSENT" || status === "LATE") {
+      const targets = Array.from(
+        new Set([...(student.parentUids || []), ...(student.parentUid ? [student.parentUid] : []), ...(student.studentUid ? [student.studentUid] : [])])
+      ).filter(Boolean);
+      await upsertTargetedNotification(db, user, school, {
+        dedupKey: `att_${student.id}_${input.dateKey}_${input.session}`,
+        title: status === "ABSENT" ? `Absence Alert: ${student.fullName}` : `Late Arrival: ${student.fullName}`,
+        message: `${student.fullName} (${student.className}-${student.section}) was marked ${status} on ${input.dateKey} (${input.session}).`,
+        category: "ATTENDANCE",
+        targetRole: "PARENT",
+        targetUids: targets,
+        studentId: student.id,
+        deepLinkSection: "ATTENDANCE",
+      });
+    }
   }
 
   await logAudit(db, user, {
@@ -2390,7 +2729,7 @@ export async function saveFeeStructure(
   }
   const col = collection(db, "schools", school.id, "fee_structures");
   const ref = editing ? doc(col, editing.id) : doc(col);
-  const payload: Record<string, unknown> = {
+  const payload: UpdateData<DocumentData> = {
     schoolId: school.id,
     schoolOwnerId: school.ownerId,
     academicYearId: input.academicYearId || "default",
@@ -2510,6 +2849,7 @@ export async function assignFeesToStudents(
     };
     if (input.feeStructureId) payload.feeStructureId = input.feeStructureId;
     if (input.customCategory?.trim()) payload.customCategory = input.customCategory.trim();
+    if (stu.studentUid) payload.studentUid = stu.studentUid;
     if (stu.parentUid) payload.parentUid = stu.parentUid;
     else if (parentUids[0]) payload.parentUid = parentUids[0];
 
@@ -2524,6 +2864,24 @@ export async function assignFeesToStudents(
   }
 
   if (createdCount > 0) {
+    const netAssigned = Math.max(0, Math.round(input.amountInr) - Math.max(0, Math.round(input.discountInr)) + Math.max(0, Math.round(input.lateFeeInr)));
+    for (const item of toCreate.slice(0, 25)) {
+      const stu = targetStudents.find((s) => s.id === item.payload.studentId);
+      if (!stu) continue;
+      const targets = Array.from(
+        new Set([...(stu.parentUids || []), ...(stu.parentUid ? [stu.parentUid] : []), ...(stu.studentUid ? [stu.studentUid] : [])])
+      ).filter(Boolean);
+      await upsertTargetedNotification(db, user, school, {
+        dedupKey: `fee_due_${item.ref.id}`,
+        title: `Fee Due: ${input.title.trim()}`,
+        message: `₹${netAssigned.toLocaleString("en-IN")} due on ${input.dueDate.trim()} for ${stu.fullName}.`,
+        category: "FEE_ALERT",
+        targetRole: "PARENT",
+        targetUids: targets,
+        studentId: stu.id,
+        deepLinkSection: "FEES",
+      });
+    }
     await logAudit(db, user, {
       schoolId: school.id,
       schoolName: school.schoolName,
@@ -2548,123 +2906,175 @@ export async function recordFeePaymentAndIssueReceipt(
     customMethodName?: string | null;
     referenceNumber?: string | null;
     remarks?: string | null;
+    clientRequestId?: string | null;
   }
 ): Promise<FeePaymentRecord> {
   const feeRef = doc(db, "schools", school.id, "fees", fee.id);
-  const latestSnap = await getDoc(feeRef);
-  const latestData = latestSnap.exists() ? (latestSnap.data() as Partial<FeeRecord>) : fee;
-  const totalNet = netPayableInr({ ...fee, ...latestData });
-  const alreadyPaid = effectivePaidAmountInr({ ...fee, ...latestData });
-  const remaining = Math.max(0, totalNet - alreadyPaid);
-
-  const errMsg = Phase4Validator.validatePaymentAmount(input.amountPaidInr, remaining);
-  if (errMsg) throw new Error(errMsg);
-
-  const newPaid = alreadyPaid + Math.round(input.amountPaidInr);
-  const newRemaining = Math.max(0, totalNet - newPaid);
-  const newStatus = newRemaining === 0 ? "PAID" : "PARTIAL";
-  const receiptNumber = Phase4Validator.generateReceiptNumber(input.paymentDate);
+  const paymentCol = collection(db, "schools", school.id, "fee_payments");
+  const cleanClientReqId = input.clientRequestId?.trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120) || "";
+  const paymentRef = cleanClientReqId ? doc(paymentCol, cleanClientReqId) : doc(paymentCol);
   const recorderName = (user.displayName || user.email || "Accounts").trim().slice(0, 80);
 
-  const paymentRef = doc(collection(db, "schools", school.id, "fee_payments"));
-  const parentUids = Array.from(
-    new Set([
-      ...(fee.parentUids || []),
-      ...(student?.parentUids || []),
-      ...(fee.parentUid ? [fee.parentUid] : []),
-      ...(student?.parentUid ? [student.parentUid] : []),
-    ])
-  );
+  const txResult = await runTransaction(db, async (tx) => {
+    if (cleanClientReqId) {
+      const existingPaymentSnap = await tx.get(paymentRef);
+      if (existingPaymentSnap.exists()) {
+        return {
+          idempotentHit: true,
+          record: {
+            id: existingPaymentSnap.id,
+            ...(existingPaymentSnap.data() as Omit<FeePaymentRecord, "id">),
+          },
+        };
+      }
+    }
 
-  const paymentPayload: Record<string, unknown> = {
-    schoolId: school.id,
-    schoolOwnerId: school.ownerId,
-    accessibleUids: staffAccessibleUids(school, user.uid),
-    parentUids,
-    feeId: fee.id,
-    feeTitle: fee.title,
-    category: fee.category || "TUITION",
-    studentId: fee.studentId,
-    studentName: fee.studentName,
-    admissionNo: student?.admissionNo || "",
-    className: fee.className,
-    section: fee.section || student?.section || "",
-    academicYearId: fee.academicYearId || student?.academicYearId || "default",
-    academicYear: fee.academicYear || student?.academicYear || school.academicYear,
-    receiptNumber,
-    totalInvoiceAmountInr: totalNet,
-    amountPaidInr: Math.round(input.amountPaidInr),
-    remainingBalanceInr: newRemaining,
-    paymentDate: input.paymentDate,
-    paymentMethod: input.paymentMethod,
-    recordedByUid: user.uid,
-    recordedByName: recorderName,
-    schoolName: school.schoolName,
-    createdAt: serverTimestamp(),
-  };
-  if (fee.parentUid || student?.parentUid || parentUids[0]) {
-    paymentPayload.parentUid = fee.parentUid || student?.parentUid || parentUids[0];
-  }
-  if (input.paymentMethod === "OTHER" && input.customMethodName?.trim()) {
-    paymentPayload.customMethodName = input.customMethodName.trim();
-  }
-  if (input.referenceNumber?.trim()) paymentPayload.referenceNumber = input.referenceNumber.trim();
-  if (input.remarks?.trim()) paymentPayload.remarks = input.remarks.trim();
+    const latestSnap = await tx.get(feeRef);
+    const liveFee: FeeRecord = latestSnap.exists()
+      ? { ...fee, ...(latestSnap.data() as Partial<FeeRecord>), id: latestSnap.id }
+      : fee;
 
-  const feeUpdates: UpdateData<DocumentData> = {
-    paidAmountInr: newPaid,
-    status: newStatus,
-    lastPaymentDate: input.paymentDate,
-    receiptNumber,
-    paymentMethod:
-      input.paymentMethod === "OTHER" && input.customMethodName?.trim()
-        ? input.customMethodName.trim()
-        : input.paymentMethod,
-    updatedAt: serverTimestamp(),
-  };
-  if (input.referenceNumber?.trim()) feeUpdates.paymentReference = input.referenceNumber.trim();
+    if (liveFee.status === "PAID") {
+      throw new Error("This invoice is already fully paid.");
+    }
 
-  const batch = writeBatch(db);
-  batch.update(feeRef, feeUpdates);
-  batch.set(paymentRef, paymentPayload);
-  await batch.commit();
+    const totalNet = netPayableInr(liveFee);
+    const alreadyPaid = effectivePaidAmountInr(liveFee);
+    const remaining = Math.max(0, totalNet - alreadyPaid);
 
-  await logAudit(db, user, {
-    schoolId: school.id,
-    schoolName: school.schoolName,
-    schoolOwnerId: school.ownerId,
-    action: "FEE_PAYMENT_RECORDED",
-    details: `Receipt ${receiptNumber}: ₹${Math.round(input.amountPaidInr)} for ${fee.studentName} (Bal ₹${newRemaining})`,
+    const errMsg = Phase4Validator.validatePaymentAmount(input.amountPaidInr, remaining);
+    if (errMsg) throw new Error(errMsg);
+
+    const amountInt = Math.round(input.amountPaidInr);
+    const newPaid = alreadyPaid + amountInt;
+    const newRemaining = Math.max(0, totalNet - newPaid);
+    const newStatus = newRemaining === 0 ? "PAID" : "PARTIAL";
+    const receiptNumber = Phase4Validator.generateReceiptNumber(input.paymentDate);
+
+    const parentUids = Array.from(
+      new Set([
+        ...(liveFee.parentUids || fee.parentUids || []),
+        ...(student?.parentUids || []),
+        ...(liveFee.parentUid ? [liveFee.parentUid] : fee.parentUid ? [fee.parentUid] : []),
+        ...(student?.parentUid ? [student.parentUid] : []),
+      ])
+    );
+    const resolvedStudentUid = liveFee.studentUid || fee.studentUid || student?.studentUid || null;
+    const resolvedParentUid = liveFee.parentUid || fee.parentUid || student?.parentUid || parentUids[0] || null;
+
+    const paymentPayload: Record<string, unknown> = {
+      schoolId: school.id,
+      schoolOwnerId: school.ownerId,
+      accessibleUids: staffAccessibleUids(school, user.uid),
+      parentUids,
+      feeId: liveFee.id,
+      feeTitle: liveFee.title,
+      category: liveFee.category || "TUITION",
+      studentId: liveFee.studentId,
+      studentName: liveFee.studentName,
+      admissionNo: student?.admissionNo || "",
+      className: liveFee.className,
+      section: liveFee.section || student?.section || "",
+      academicYearId: liveFee.academicYearId || student?.academicYearId || "default",
+      academicYear: liveFee.academicYear || student?.academicYear || school.academicYear,
+      receiptNumber,
+      totalInvoiceAmountInr: totalNet,
+      amountPaidInr: amountInt,
+      remainingBalanceInr: newRemaining,
+      paymentDate: input.paymentDate,
+      paymentMethod: input.paymentMethod,
+      recordedByUid: user.uid,
+      recordedByName: recorderName,
+      schoolName: school.schoolName,
+      createdAt: serverTimestamp(),
+    };
+    if (cleanClientReqId) paymentPayload.clientRequestId = cleanClientReqId;
+    if (resolvedStudentUid) paymentPayload.studentUid = resolvedStudentUid;
+    if (resolvedParentUid) paymentPayload.parentUid = resolvedParentUid;
+    if (input.paymentMethod === "OTHER" && input.customMethodName?.trim()) {
+      paymentPayload.customMethodName = input.customMethodName.trim();
+    }
+    if (input.referenceNumber?.trim()) paymentPayload.referenceNumber = input.referenceNumber.trim();
+    if (input.remarks?.trim()) paymentPayload.remarks = input.remarks.trim();
+
+    const feeUpdates: UpdateData<DocumentData> = {
+      paidAmountInr: newPaid,
+      status: newStatus,
+      lastPaymentDate: input.paymentDate,
+      receiptNumber,
+      paymentMethod:
+        input.paymentMethod === "OTHER" && input.customMethodName?.trim()
+          ? input.customMethodName.trim()
+          : input.paymentMethod,
+      updatedAt: serverTimestamp(),
+    };
+    if (resolvedStudentUid && !liveFee.studentUid) feeUpdates.studentUid = resolvedStudentUid;
+    if (input.referenceNumber?.trim()) feeUpdates.paymentReference = input.referenceNumber.trim();
+
+    tx.update(feeRef, feeUpdates);
+    tx.set(paymentRef, paymentPayload);
+
+    return {
+      idempotentHit: false,
+      record: {
+        id: paymentRef.id,
+        schoolId: school.id,
+        schoolOwnerId: school.ownerId,
+        feeId: liveFee.id,
+        feeTitle: liveFee.title,
+        category: liveFee.category || "TUITION",
+        studentId: liveFee.studentId,
+        studentName: liveFee.studentName,
+        admissionNo: student?.admissionNo || "",
+        className: liveFee.className,
+        section: liveFee.section || student?.section || "",
+        academicYearId: liveFee.academicYearId || student?.academicYearId || "default",
+        academicYear: liveFee.academicYear || student?.academicYear || school.academicYear,
+        receiptNumber,
+        totalInvoiceAmountInr: totalNet,
+        amountPaidInr: amountInt,
+        remainingBalanceInr: newRemaining,
+        paymentDate: input.paymentDate,
+        paymentMethod: input.paymentMethod,
+        customMethodName: input.customMethodName?.trim() || null,
+        referenceNumber: input.referenceNumber?.trim() || null,
+        remarks: input.remarks?.trim() || null,
+        recordedByUid: user.uid,
+        recordedByName: recorderName,
+        schoolName: school.schoolName,
+        clientRequestId: cleanClientReqId || null,
+        studentUid: resolvedStudentUid,
+        parentUid: resolvedParentUid,
+        parentUids,
+      } satisfies FeePaymentRecord,
+    };
   });
 
-  return {
-    id: paymentRef.id,
-    schoolId: school.id,
-    schoolOwnerId: school.ownerId,
-    feeId: fee.id,
-    feeTitle: fee.title,
-    category: fee.category || "TUITION",
-    studentId: fee.studentId,
-    studentName: fee.studentName,
-    admissionNo: student?.admissionNo || "",
-    className: fee.className,
-    section: fee.section || student?.section || "",
-    academicYearId: fee.academicYearId || student?.academicYearId || "default",
-    academicYear: fee.academicYear || student?.academicYear || school.academicYear,
-    receiptNumber,
-    totalInvoiceAmountInr: totalNet,
-    amountPaidInr: Math.round(input.amountPaidInr),
-    remainingBalanceInr: newRemaining,
-    paymentDate: input.paymentDate,
-    paymentMethod: input.paymentMethod,
-    customMethodName: input.customMethodName?.trim() || null,
-    referenceNumber: input.referenceNumber?.trim() || null,
-    remarks: input.remarks?.trim() || null,
-    recordedByUid: user.uid,
-    recordedByName: recorderName,
-    schoolName: school.schoolName,
-    parentUid: (paymentPayload.parentUid as string | undefined) || null,
-    parentUids,
-  };
+  if (!txResult.idempotentHit) {
+    const rec = txResult.record;
+    const targets = Array.from(
+      new Set([...(rec.parentUids || []), ...(rec.parentUid ? [rec.parentUid] : []), ...(rec.studentUid ? [rec.studentUid] : [])])
+    ).filter(Boolean);
+    await upsertTargetedNotification(db, user, school, {
+      dedupKey: `fee_rcp_${rec.receiptNumber}`,
+      title: `Fee Receipt Issued: ${rec.receiptNumber}`,
+      message: `Paid ₹${rec.amountPaidInr.toLocaleString("en-IN")} for ${rec.studentName} (${rec.feeTitle}). Balance: ₹${rec.remainingBalanceInr.toLocaleString("en-IN")}.`,
+      category: "FEE_ALERT",
+      targetRole: "PARENT",
+      targetUids: targets,
+      studentId: rec.studentId,
+      deepLinkSection: "FEES",
+    });
+
+    await logAudit(db, user, {
+      schoolId: school.id,
+      schoolName: school.schoolName,
+      schoolOwnerId: school.ownerId,
+      action: "FEE_PAYMENT_RECORDED",
+      details: `Receipt ${rec.receiptNumber}: ₹${rec.amountPaidInr} for ${rec.studentName} (Bal ₹${rec.remainingBalanceInr})`,
+    });
+  }
+
+  return txResult.record;
 }
 

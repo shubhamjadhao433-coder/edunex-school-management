@@ -1,10 +1,14 @@
 package com.example
 
+import android.Manifest
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,6 +49,7 @@ import androidx.compose.material.icons.filled.Subscriptions
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
@@ -106,6 +111,7 @@ import com.example.localization.AppLanguage
 import com.example.localization.EnglishStrings
 import com.example.localization.HindiStrings
 import com.example.localization.LocalAppStrings
+import com.example.notifications.LocalNotificationHelper
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.ComingSoonModuleScreen
 import com.example.ui.screens.MultiTenantSchoolPickerScreen
@@ -276,10 +282,31 @@ fun AuthenticatedShell(
     onSignOut: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val settings by viewModel.appSettings.collectAsStateWithLifecycle()
     val isHindi = settings.language == AppLanguage.HINDI
+    val isSuperAdminVerified by viewModel.isSuperAdminVerified.collectAsStateWithLifecycle()
+    val unreadNoticeCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
+
+    var hasNotificationPermission by remember {
+        mutableStateOf(LocalNotificationHelper.hasNotificationPermission(context))
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted
+    }
+
+    LaunchedEffect(viewModel.actorUid) {
+        LocalNotificationHelper.ensureNotificationChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        val db = FirebaseFirestore.getInstance(context.applicationContext.getString(R.string.firestore_database_id))
+        LocalNotificationHelper.registerFcmTokenIfSignedIn(db, Firebase.auth)
+    }
 
     val profileState by viewModel.userProfileState.collectAsStateWithLifecycle()
     val subscriptionPlansState by viewModel.subscriptionPlansState.collectAsStateWithLifecycle()
@@ -362,7 +389,7 @@ fun AuthenticatedShell(
     val mySchools = (mySchoolsState as? UiState.Success)?.data.orEmpty()
     val platformSchools = (platformSchoolsState as? UiState.Success)?.data.orEmpty()
     val activeRole = UserRole.fromRaw(profile?.activeRole).let { role ->
-        if (role == UserRole.SUPER_ADMIN && !viewModel.isSuperAdminAccount) UserRole.SCHOOL_OWNER else role
+        if (role == UserRole.SUPER_ADMIN && !isSuperAdminVerified) UserRole.SCHOOL_OWNER else role
     }
     val canEditSchoolSettings = activeRole in listOf(
         UserRole.SCHOOL_OWNER,
@@ -420,22 +447,52 @@ fun AuthenticatedShell(
             BackHandler { viewModel.selectTab(MainTab.DASHBOARD) }
     }
 
-    val navItems = remember(strings, activeRole, viewModel.isSuperAdminAccount) {
+    val shownAlertIds = remember { mutableSetOf<String>() }
+    LaunchedEffect(notices, settings.notificationsEnabled, settings.attendanceAlerts, settings.feeAlerts, settings.announcements) {
+        if (!settings.notificationsEnabled) return@LaunchedEffect
+        val latestUnread = notices.firstOrNull { n ->
+            viewModel.actorUid !in n.readByUids &&
+                n.id !in shownAlertIds &&
+                when (n.category) {
+                    "ATTENDANCE" -> settings.attendanceAlerts
+                    "FEE_ALERT" -> settings.feeAlerts
+                    else -> settings.announcements
+                }
+        }
+        if (latestUnread != null) {
+            shownAlertIds.add(latestUnread.id)
+            LocalNotificationHelper.showCampusAlertNotification(
+                context = context,
+                idSeed = latestUnread.id,
+                title = latestUnread.title,
+                message = latestUnread.message,
+                category = latestUnread.category
+            )
+        }
+    }
+
+    val navItems = remember(strings, activeRole, isSuperAdminVerified) {
         buildList {
-            if (viewModel.isSuperAdminAccount) {
+            if (isSuperAdminVerified) {
                 add(NavItem(MainTab.PLATFORM, strings.navSchools, Icons.Filled.AdminPanelSettings))
             }
             add(NavItem(MainTab.DASHBOARD, strings.navDashboard, Icons.Filled.Dashboard))
-            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER, UserRole.SUPER_ADMIN)) {
-                add(NavItem(MainTab.STUDENTS, strings.navStudents, Icons.Filled.Groups))
+            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER, UserRole.STUDENT, UserRole.SUPER_ADMIN)) {
+                add(
+                    NavItem(
+                        MainTab.STUDENTS,
+                        if (activeRole == UserRole.STUDENT) (if (isHindi) "प्रोफ़ाइल" else "My ID") else strings.navStudents,
+                        Icons.Filled.Groups
+                    )
+                )
             }
             if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.SUPER_ADMIN)) {
                 add(NavItem(MainTab.TEACHERS, strings.navTeachers, Icons.Filled.School))
             }
-            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER, UserRole.PARENT, UserRole.SUPER_ADMIN)) {
+            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER, UserRole.PARENT, UserRole.STUDENT, UserRole.SUPER_ADMIN)) {
                 add(NavItem(MainTab.ATTENDANCE, strings.navAttendance, Icons.Filled.FactCheck))
             }
-            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.ACCOUNTANT, UserRole.PARENT, UserRole.SUPER_ADMIN)) {
+            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.ACCOUNTANT, UserRole.PARENT, UserRole.STUDENT, UserRole.SUPER_ADMIN)) {
                 add(NavItem(MainTab.FEES, strings.navFees, Icons.Filled.CurrencyRupee))
             }
             add(NavItem(MainTab.NOTICES, strings.navNotices, Icons.Filled.Notifications))
@@ -475,6 +532,9 @@ fun AuthenticatedShell(
             )
             UserRole.STUDENT -> listOf(
                 SchoolNavSection.DASHBOARD,
+                SchoolNavSection.STUDENTS,
+                SchoolNavSection.ATTENDANCE,
+                SchoolNavSection.FEES,
                 SchoolNavSection.NOTIFICATIONS,
                 SchoolNavSection.PROFILE
             )
@@ -647,7 +707,7 @@ fun AuthenticatedShell(
                     )
                 },
                 bottomBar = {
-                    if (!useRail && (showCampusShell || (viewModel.isSuperAdminAccount && selectedTab == MainTab.PLATFORM))) {
+                    if (!useRail && (showCampusShell || (isSuperAdminVerified && selectedTab == MainTab.PLATFORM))) {
                         NavigationBar {
                             navItems.forEach { item ->
                                 NavigationBarItem(
@@ -657,7 +717,15 @@ fun AuthenticatedShell(
                                         showSchoolPicker = false
                                         viewModel.selectTab(item.tab)
                                     },
-                                    icon = { Icon(item.icon, contentDescription = item.label) },
+                                    icon = {
+                                        if (item.tab == MainTab.NOTICES && unreadNoticeCount > 0) {
+                                            BadgedBox(badge = { Badge { Text(unreadNoticeCount.coerceAtMost(99).toString()) } }) {
+                                                Icon(item.icon, contentDescription = item.label)
+                                            }
+                                        } else {
+                                            Icon(item.icon, contentDescription = item.label)
+                                        }
+                                    },
                                     label = { Text(item.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                 )
                             }
@@ -670,7 +738,7 @@ fun AuthenticatedShell(
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
-                    if (useRail && (showCampusShell || viewModel.isSuperAdminAccount)) {
+                    if (useRail && (showCampusShell || isSuperAdminVerified)) {
                         NavigationRail {
                             navItems.forEach { item ->
                                 NavigationRailItem(
@@ -680,7 +748,15 @@ fun AuthenticatedShell(
                                         showSchoolPicker = false
                                         viewModel.selectTab(item.tab)
                                     },
-                                    icon = { Icon(item.icon, contentDescription = item.label) },
+                                    icon = {
+                                        if (item.tab == MainTab.NOTICES && unreadNoticeCount > 0) {
+                                            BadgedBox(badge = { Badge { Text(unreadNoticeCount.coerceAtMost(99).toString()) } }) {
+                                                Icon(item.icon, contentDescription = item.label)
+                                            }
+                                        } else {
+                                            Icon(item.icon, contentDescription = item.label)
+                                        }
+                                    },
                                     label = { Text(item.label) }
                                 )
                             }
@@ -813,7 +889,9 @@ fun AuthenticatedShell(
                                 val school = activeSchool!!
                                 val profileStudent = selectedStudentIdForProfile?.let { sid ->
                                     students.firstOrNull { it.id == sid }
-                                }
+                                } ?: if (activeRole == UserRole.STUDENT && schoolSection == SchoolNavSection.STUDENTS) {
+                                    students.firstOrNull()
+                                } else null
                                 if (profileStudent != null) {
                                     StudentProfileScreen(
                                         isHindi = isHindi,
@@ -887,7 +965,8 @@ fun AuthenticatedShell(
                                             viewModel.uploadPersonDocument(school, true, eid, eName, cat, fName, fUri, restr, extraUids)
                                         },
                                         onRecordIdCardIssuance = { pType, pId, pName, idCode, sub, ay, phone, pUids, onDone ->
-                                            viewModel.recordIdCardIssuance(school, pType, pId, pName, idCode, sub, ay, phone, pUids, onDone)
+                                            val linkedStuUid = students.firstOrNull { it.id == pId }?.studentUid
+                                            viewModel.recordIdCardIssuance(school, pType, pId, pName, idCode, sub, ay, phone, pUids, studentUid = linkedStuUid, onIssued = onDone)
                                         },
                                         onNotify = viewModel::emitSnackbar
                                     )
@@ -1029,7 +1108,7 @@ fun AuthenticatedShell(
                                                     viewModel.uploadPersonDocument(school, false, eid, eName, cat, fName, fUri, restr)
                                                 },
                                                 onRecordIdCard = { pType, pId, pName, idCode, sub, ay, phone, onDone ->
-                                                    viewModel.recordIdCardIssuance(school, pType, pId, pName, idCode, sub, ay, phone, emptyList(), onDone)
+                                                    viewModel.recordIdCardIssuance(school, pType, pId, pName, idCode, sub, ay, phone, emptyList(), onIssued = onDone)
                                                 },
                                                 onNotify = viewModel::emitSnackbar
                                             )
@@ -1070,7 +1149,7 @@ fun AuthenticatedShell(
                                                     viewModel.uploadPersonDocument(school, false, eid, eName, cat, fName, fUri, restr)
                                                 },
                                                 onRecordIdCard = { pType, pId, pName, idCode, sub, ay, phone, onDone ->
-                                                    viewModel.recordIdCardIssuance(school, pType, pId, pName, idCode, sub, ay, phone, emptyList(), onDone)
+                                                    viewModel.recordIdCardIssuance(school, pType, pId, pName, idCode, sub, ay, phone, emptyList(), onIssued = onDone)
                                                 },
                                                 onNotify = viewModel::emitSnackbar
                                             )
@@ -1160,7 +1239,9 @@ fun AuthenticatedShell(
                                                     existingRecord = existing
                                                 )
                                             },
-                                            onNotify = viewModel::emitSnackbar
+                                            onNotify = viewModel::emitSnackbar,
+                                            idCards = idCards,
+                                            feePayments = feePayments
                                         )
                                     }
 
@@ -1229,13 +1310,15 @@ fun AuthenticatedShell(
                                                     referenceNumber = ref,
                                                     remarks = rem,
                                                     recordedByName = userDisplayName,
+                                                    clientRequestId = "pay_${fee.id}_${amt}_${pDate}_${System.currentTimeMillis()}",
                                                     onReceiptIssued = onIssued
                                                 )
                                             },
                                             onSubmitPaymentRef = { fee, method, ref ->
                                                 viewModel.submitPaymentReference(school, fee, method, ref)
                                             },
-                                            onNotify = viewModel::emitSnackbar
+                                            onNotify = viewModel::emitSnackbar,
+                                            idCards = idCards
                                         )
                                     }
 
@@ -1246,6 +1329,21 @@ fun AuthenticatedShell(
                                             senderName = userDisplayName,
                                             onPublishNotice = { title, msg, cat, target, sender ->
                                                 viewModel.publishNotice(school, title, msg, cat, target, sender)
+                                            },
+                                            actorUid = viewModel.actorUid,
+                                            activeRole = activeRole,
+                                            appSettings = settings,
+                                            hasDeviceNotificationPermission = hasNotificationPermission,
+                                            onRequestDeviceNotificationPermission = {
+                                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                                }
+                                            },
+                                            onMarkRead = { note -> viewModel.markNotificationRead(school.id, note) },
+                                            onMarkAllRead = { viewModel.markAllNotificationsRead(school.id, notices) },
+                                            onOpenDeepLink = { sec -> viewModel.selectSchoolSection(sec) },
+                                            onUpdatePrefs = { en, att, fAlerts, ann ->
+                                                viewModel.updateNotificationPrefs(en, att, fAlerts, ann)
                                             }
                                         )
                                     }

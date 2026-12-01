@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from "react";
-import { Download, FileText, IndianRupee, Plus, Printer, Receipt } from "lucide-react";
+import { Download, FileText, IndianRupee, Plus, Printer, QrCode, Receipt } from "lucide-react";
+import { QrCodeSvgCard, QrPassVerifyModal } from "../components/QrCodeCard";
+import { buildReceiptQrPayload } from "../lib/qrMatrix";
 import { t, type AppLang } from "../i18n/strings";
 import {
   effectivePaidAmountInr,
@@ -76,6 +78,7 @@ interface FeesPageProps {
       customMethodName?: string | null;
       referenceNumber?: string | null;
       remarks?: string | null;
+      clientRequestId?: string | null;
     }
   ) => Promise<FeePaymentRecord | undefined>;
   onSubmitParentPaymentRef: (fee: FeeRecord, method: string, ref: string) => Promise<void>;
@@ -117,6 +120,7 @@ export const FeesPage: React.FC<FeesPageProps> = ({
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const canManageFees = Phase4Permissions.canManageFees(activeRole);
   const isParent = activeRole === "PARENT";
+  const isStudent = activeRole === "STUDENT";
 
   const activeYears = useMemo(() => academicYears.filter((y) => !y.archived), [academicYears]);
   const defaultYear = activeYears.find((y) => y.isCurrent) || activeYears[0] || null;
@@ -169,7 +173,9 @@ export const FeesPage: React.FC<FeesPageProps> = ({
     remarks: "",
   });
 
+  const [paymentClientReqId, setPaymentClientReqId] = useState<string | null>(null);
   const [selectedReceipt, setSelectedReceipt] = useState<FeePaymentRecord | null>(null);
+  const [verifyModalOpen, setVerifyModalOpen] = useState(false);
   const [parentRefs, setParentRefs] = useState<Record<string, { method: string; ref: string }>>({});
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -231,12 +237,12 @@ export const FeesPage: React.FC<FeesPageProps> = ({
     );
   }
 
-  if (!canManageFees && !isParent) {
+  if (!canManageFees && !isParent && !isStudent) {
     return (
       <div className="card">
         <h2 style={{ marginTop: 0 }}>Access restricted: Fees & Financial Ledger</h2>
         <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
-          Fee collection, structures, and financial reports are limited to School Leadership, Accountants, and linked Parents.
+          Fee collection, structures, and financial reports are limited to School Leadership, Accountants, linked Parents, and Students.
         </p>
       </div>
     );
@@ -245,6 +251,7 @@ export const FeesPage: React.FC<FeesPageProps> = ({
   const openPaymentModal = (fee: FeeRecord) => {
     const rem = pendingAmountInr(fee);
     setPaymentModalFee(fee);
+    setPaymentClientReqId(`pay_${fee.id}_${Date.now()}`);
     setPaymentForm({
       amountPaidInr: String(rem),
       paymentDate: today,
@@ -332,9 +339,23 @@ export const FeesPage: React.FC<FeesPageProps> = ({
           </div>
         </div>
 
-        <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 14 }}>
-          Collected By: <strong>{selectedReceipt.recordedByName}</strong>
-          {selectedReceipt.remarks ? ` • Remarks: ${selectedReceipt.remarks}` : ""}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap", marginBottom: 14 }}>
+          <div style={{ fontSize: 12, color: "var(--text-muted)", flex: 1 }}>
+            Collected By: <strong>{selectedReceipt.recordedByName}</strong>
+            {selectedReceipt.remarks ? ` • Remarks: ${selectedReceipt.remarks}` : ""}
+          </div>
+          <QrCodeSvgCard
+            sizePx={110}
+            label={selectedReceipt.receiptNumber}
+            payload={buildReceiptQrPayload({
+              schoolId: school.id,
+              schoolCode: school.joinCode,
+              receiptNumber: selectedReceipt.receiptNumber,
+              studentId: selectedReceipt.studentId,
+              amountPaidInr: selectedReceipt.amountPaidInr,
+              paymentDate: selectedReceipt.paymentDate,
+            })}
+          />
         </div>
 
         <div className="no-print" style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
@@ -349,17 +370,31 @@ export const FeesPage: React.FC<FeesPageProps> = ({
     </div>
   );
 
-  if (isParent) {
+  if (isParent || isStudent) {
     return (
       <>
-        <div className={selectedReceipt ? "no-print" : ""} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <div className="card">
-            <h2 style={{ margin: 0 }}>
-              {lang === "hi" ? "अभिभावक फीस और रसीद पोर्टल" : "Parent Fee Ledger & Payment Receipts"}
-            </h2>
-            <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
-              {school.schoolName} • Submit payment reference numbers and view official fee receipts for your linked children.
-            </p>
+        <div className={selectedReceipt || verifyModalOpen ? "no-print" : ""} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
+            <div>
+              <h2 style={{ margin: 0 }}>
+                {isStudent
+                  ? lang === "hi"
+                    ? "मेरी फीस और आधिकारिक रसीदें"
+                    : "My Fee Ledger & Official Receipts"
+                  : lang === "hi"
+                  ? "अभिभावक फीस और रसीद पोर्टल"
+                  : "Parent Fee Ledger & Payment Receipts"}
+              </h2>
+              <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
+                {school.schoolName} •{" "}
+                {isStudent
+                  ? "View your own assigned fee invoices, balances, and verified payment receipts."
+                  : "Submit payment reference numbers and view official fee receipts for your linked children."}
+              </p>
+            </div>
+            <button type="button" className="btn" onClick={() => setVerifyModalOpen(true)}>
+              <QrCode size={15} /> {t(lang, "verifyQrPass")}
+            </button>
           </div>
 
           {feedback && <div className="banner banner-info">{feedback}</div>}
@@ -395,7 +430,7 @@ export const FeesPage: React.FC<FeesPageProps> = ({
                     <th>Due Date</th>
                     <th>Net / Paid / Balance</th>
                     <th>Status</th>
-                    <th>Submit Payment Reference</th>
+                    <th>{isStudent ? "Payment Ref / Receipt" : "Submit Payment Reference"}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -432,7 +467,11 @@ export const FeesPage: React.FC<FeesPageProps> = ({
                             </span>
                           </td>
                           <td>
-                            {pending > 0 ? (
+                            {isStudent ? (
+                              <span style={{ fontSize: 12, color: "var(--text-muted)" }}>
+                                {f.receiptNumber || f.paymentReference || (pending > 0 ? "Due via School / Parent" : "Settled")}
+                              </span>
+                            ) : pending > 0 ? (
                               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                                 <select
                                   className="select"
@@ -534,13 +573,22 @@ export const FeesPage: React.FC<FeesPageProps> = ({
           </div>
         </div>
         {receiptModal}
+        {verifyModalOpen && (
+          <QrPassVerifyModal
+            open={verifyModalOpen}
+            school={school}
+            students={students}
+            receipts={feePayments}
+            onClose={() => setVerifyModalOpen(false)}
+          />
+        )}
       </>
     );
   }
 
   return (
     <>
-      <div className={selectedReceipt ? "no-print" : ""} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      <div className={selectedReceipt || verifyModalOpen ? "no-print" : ""} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12 }}>
           <div>
             <h2 style={{ margin: 0 }}>{t(lang, "fees")}</h2>
@@ -549,6 +597,9 @@ export const FeesPage: React.FC<FeesPageProps> = ({
             </div>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button type="button" className="btn" onClick={() => setVerifyModalOpen(true)}>
+              <QrCode size={15} /> {t(lang, "verifyQrPass")}
+            </button>
             <button
               type="button"
               className="btn btn-primary"
@@ -1456,8 +1507,10 @@ export const FeesPage: React.FC<FeesPageProps> = ({
                       paymentForm.paymentMethod === "OTHER" ? paymentForm.customMethodName : null,
                     referenceNumber: paymentForm.referenceNumber,
                     remarks: paymentForm.remarks,
+                    clientRequestId: paymentClientReqId,
                   });
                   setPaymentModalFee(null);
+                  setPaymentClientReqId(null);
                   if (rcp) setSelectedReceipt(rcp);
                   setFeedback(`Payment recorded & receipt ${rcp?.receiptNumber || ""} issued.`);
                 } catch (error) {
@@ -1546,6 +1599,15 @@ export const FeesPage: React.FC<FeesPageProps> = ({
       )}
 
       {receiptModal}
+      {verifyModalOpen && (
+        <QrPassVerifyModal
+          open={verifyModalOpen}
+          school={school}
+          students={students}
+          receipts={feePayments}
+          onClose={() => setVerifyModalOpen(false)}
+        />
+      )}
     </>
   );
 };

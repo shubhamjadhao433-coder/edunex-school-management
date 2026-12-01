@@ -16,18 +16,30 @@ private val Context.dataStore by preferencesDataStore(name = "edunex_preferences
 
 data class AppSettings(
     val language: AppLanguage = AppLanguage.ENGLISH,
-    val darkMode: Boolean = false
+    val darkMode: Boolean = false,
+    val notificationsEnabled: Boolean = true,
+    val attendanceAlerts: Boolean = true,
+    val feeAlerts: Boolean = true,
+    val announcements: Boolean = true
 )
 
 class UserPreferences(private val context: Context) {
     private val languageKey = stringPreferencesKey("language_code")
     private val darkModeKey = booleanPreferencesKey("dark_mode")
+    private val notificationsEnabledKey = booleanPreferencesKey("notif_enabled")
+    private val attendanceAlertsKey = booleanPreferencesKey("notif_attendance")
+    private val feeAlertsKey = booleanPreferencesKey("notif_fees")
+    private val announcementsKey = booleanPreferencesKey("notif_announcements")
     private val savedTenantsKey = stringPreferencesKey("saved_tenants_json")
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
         AppSettings(
             language = AppLanguage.fromCode(prefs[languageKey]),
-            darkMode = prefs[darkModeKey] ?: false
+            darkMode = prefs[darkModeKey] ?: false,
+            notificationsEnabled = prefs[notificationsEnabledKey] ?: true,
+            attendanceAlerts = prefs[attendanceAlertsKey] ?: true,
+            feeAlerts = prefs[feeAlertsKey] ?: true,
+            announcements = prefs[announcementsKey] ?: true
         )
     }
 
@@ -44,6 +56,20 @@ class UserPreferences(private val context: Context) {
     suspend fun setDarkMode(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[darkModeKey] = enabled
+        }
+    }
+
+    suspend fun setNotificationPrefs(
+        enabled: Boolean,
+        attendanceAlerts: Boolean,
+        feeAlerts: Boolean,
+        announcements: Boolean
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[notificationsEnabledKey] = enabled
+            prefs[attendanceAlertsKey] = attendanceAlerts
+            prefs[feeAlertsKey] = feeAlerts
+            prefs[announcementsKey] = announcements
         }
     }
 

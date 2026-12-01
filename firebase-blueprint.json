@@ -625,6 +625,28 @@
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Per-user private profile, preferences, and active school workspace metadata."
     },
+    "/users/{userId}/fcm_tokens/{tokenId}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "token": { "type": "string" },
+          "platform": { "type": "string", "enum": ["android", "web"] },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["token", "platform", "updatedAt"]
+      },
+      "description": "Owner-scoped Firebase Cloud Messaging device tokens for push delivery."
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "email": { "type": "string" },
+          "active": { "type": "boolean" }
+        }
+      },
+      "description": "Server-managed Super Admin registry; read-get only by self or Super Admin, zero client writes."
+    },
     "/subscription_plans/{planId}": {
       "schema": { "$ref": "#/entities/SubscriptionPlanConfig" },
       "description": "Configurable SaaS subscription plans managed by Super Admin."

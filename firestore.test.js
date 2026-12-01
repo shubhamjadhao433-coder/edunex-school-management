@@ -1017,4 +1017,139 @@ test("Phase 4A: Attendance RBAC (Teacher student-only + read-only own attendance
   );
 });
 
+test("Phase 4B & 5 Security: Super Admin /admins/{uid} & claim, STUDENT self-scope, targeted notifications & FCM tokens", async () => {
+  const STUDENT_1_UID = "p4b_student_1";
+  const STUDENT_2_UID = "p4b_student_2";
+  const ACCOUNTANT_UID = "p4b_accountant_1";
+  const EXTRA_ADMIN_UID = "extra_super_admin_uid";
+  await seedSchool("school_alpha", OWNER_UID, [OWNER_UID, ACCOUNTANT_UID, STUDENT_1_UID, STUDENT_2_UID]);
+
+  const created = pastDate(10000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const alphaRef = db.collection("schools").doc("school_alpha");
+    await db.collection("admins").doc(EXTRA_ADMIN_UID).set({
+      email: "ops.admin@edunex.in",
+      active: true,
+      createdAt: created,
+    });
+    await alphaRef.collection("members").doc(ACCOUNTANT_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: ACCOUNTANT_UID,
+      displayName: "Acc", email: "acc@alpha.edu.in", role: "ACCOUNTANT", status: "ACTIVE",
+      createdAt: created, updatedAt: created,
+    });
+    await alphaRef.collection("members").doc(STUDENT_1_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: STUDENT_1_UID,
+      displayName: "Aarav Student", email: "aarav@alpha.edu.in", role: "STUDENT", status: "ACTIVE",
+      credentialId: "ADM-501", createdAt: created, updatedAt: created,
+    });
+    await alphaRef.collection("members").doc(STUDENT_2_UID).set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID, memberUid: STUDENT_2_UID,
+      displayName: "Diya Student", email: "diya@alpha.edu.in", role: "STUDENT", status: "ACTIVE",
+      credentialId: "ADM-502", createdAt: created, updatedAt: created,
+    });
+  });
+
+  const ownerDb = testEnv.authenticatedContext(OWNER_UID, { email: "owner@alpha.edu.in", email_verified: true }).firestore();
+  const stu1Db = testEnv.authenticatedContext(STUDENT_1_UID, { email: "aarav@alpha.edu.in", email_verified: true }).firestore();
+  const stu2Db = testEnv.authenticatedContext(STUDENT_2_UID, { email: "diya@alpha.edu.in", email_verified: true }).firestore();
+  const extraAdminDb = testEnv.authenticatedContext(EXTRA_ADMIN_UID, { email: "ops.admin@edunex.in", email_verified: true }).firestore();
+  const claimAdminDb = testEnv.authenticatedContext("claim_super_uid", { email: "claim@edunex.in", email_verified: true, superAdmin: true }).firestore();
+
+  const alphaOwner = ownerDb.collection("schools").doc("school_alpha");
+
+  // Extra admin via /admins/{uid} and custom claim admin can read platform schools & plans
+  await assertSucceeds(extraAdminDb.collection("schools").get());
+  await assertSucceeds(claimAdminDb.collection("schools").get());
+  await assertFails(stu1Db.collection("admins").doc(STUDENT_1_UID).set({ active: true }));
+
+  // Owner creates Student 1 & Student 2 records, attendance, fee, and payment receipt
+  await assertSucceeds(
+    alphaOwner.collection("students").doc("stu_501").set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID,
+      accessibleUids: [OWNER_UID, STUDENT_1_UID], studentUid: STUDENT_1_UID,
+      admissionNo: "ADM-501", fullName: "Aarav Student", className: "Class 9", section: "A",
+      rollNumber: 1, parentName: "Raj", parentPhone: "9811111111",
+      status: "ACTIVE", archived: false, createdAt: created, updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    alphaOwner.collection("students").doc("stu_502").set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID,
+      accessibleUids: [OWNER_UID, STUDENT_2_UID], studentUid: STUDENT_2_UID,
+      admissionNo: "ADM-502", fullName: "Diya Student", className: "Class 9", section: "A",
+      rollNumber: 2, parentName: "Mohan", parentPhone: "9822222222",
+      status: "ACTIVE", archived: false, createdAt: created, updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    alphaOwner.collection("fees").doc("fee_501").set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID,
+      accessibleUids: [OWNER_UID, ACCOUNTANT_UID, STUDENT_1_UID], studentUid: STUDENT_1_UID,
+      studentId: "stu_501", studentName: "Aarav Student", className: "Class 9",
+      title: "Annual Lab", amountInr: 2000, discountInr: 0, lateFeeInr: 0, paidAmountInr: 2000,
+      dueDate: "2026-12-01", status: "PAID", receiptNumber: "RCP-261201-501",
+      createdAt: created, updatedAt: created,
+    })
+  );
+
+  // Student 1 reads OWN profile & fee; denied reading Student 2 or writing Student 1
+  await assertSucceeds(stu1Db.collection("schools").doc("school_alpha").collection("students").doc("stu_501").get());
+  await assertSucceeds(stu1Db.collection("schools").doc("school_alpha").collection("fees").doc("fee_501").get());
+  await assertFails(stu1Db.collection("schools").doc("school_alpha").collection("students").doc("stu_502").get());
+  await assertFails(
+    stu1Db.collection("schools").doc("school_alpha").collection("fees").doc("fee_501").update({
+      status: "AWAITING_VERIFICATION", updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(stu2Db.collection("schools").doc("school_alpha").collection("fees").doc("fee_501").get());
+
+  // Targeted notifications: isolated to targetUids, recipient can mark readByUids only
+  await assertSucceeds(
+    alphaOwner.collection("notifications").doc("notif_501").set({
+      schoolId: "school_alpha", schoolOwnerId: OWNER_UID,
+      accessibleUids: [OWNER_UID, STUDENT_1_UID],
+      targetUids: [STUDENT_1_UID],
+      studentId: "stu_501",
+      dedupKey: "fee_501_paid",
+      readByUids: [],
+      deepLinkSection: "FEES",
+      title: "Fee Receipt Issued",
+      message: "Your ₹2,000 fee payment is confirmed.",
+      category: "FEE_ALERT",
+      targetRole: "STUDENT",
+      senderName: "Dr. Owner",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(stu1Db.collection("schools").doc("school_alpha").collection("notifications").doc("notif_501").get());
+  await assertFails(stu2Db.collection("schools").doc("school_alpha").collection("notifications").doc("notif_501").get());
+  await assertSucceeds(
+    stu1Db.collection("schools").doc("school_alpha").collection("notifications").doc("notif_501").update({
+      readByUids: [STUDENT_1_UID],
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(
+    stu1Db.collection("schools").doc("school_alpha").collection("notifications").doc("notif_501").update({
+      title: "Tampered Title",
+      updatedAt: pastDate(300),
+    })
+  );
+
+  // User FCM token registration: own token allowed, other user denied
+  await assertSucceeds(
+    stu1Db.collection("users").doc(STUDENT_1_UID).collection("fcm_tokens").doc("tok_1").set({
+      token: "fcm_sample_token_abc",
+      platform: "android",
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    stu2Db.collection("users").doc(STUDENT_1_UID).collection("fcm_tokens").doc("tok_1").get()
+  );
+});
+
+
 

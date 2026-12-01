@@ -84,8 +84,10 @@ import com.example.data.model.UserRole
 import com.example.data.model.VerificationStatus
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.BadgeTone
+import com.example.ui.components.EduNexQrCode
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.KpiMetricCard
+import com.example.ui.components.QrCodeMatrixView
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPillBadge
 import com.example.ui.components.formatInr
@@ -247,21 +249,25 @@ fun RoleDashboardScreen(
                 UserRole.PARENT -> {
                     ParentDashboardSection(
                         isHindi = isHindi,
+                        school = school,
                         students = students,
                         attendance = attendance,
                         fees = fees,
                         notifications = notifications,
-                        onSubmitPaymentRef = onSubmitPaymentRef
+                        onSubmitPaymentRef = onSubmitPaymentRef,
+                        onNavigateTab = onNavigateTab
                     )
                 }
 
                 UserRole.STUDENT -> {
                     StudentDashboardSection(
                         isHindi = isHindi,
+                        school = school,
                         students = students,
                         attendance = attendance,
                         fees = fees,
-                        notifications = notifications
+                        notifications = notifications,
+                        onNavigateTab = onNavigateTab
                     )
                 }
 
@@ -640,11 +646,13 @@ private fun VerificationTimelineStrip(
 @Composable
 private fun ParentDashboardSection(
     isHindi: Boolean,
+    school: School,
     students: List<Student>,
     attendance: List<AttendanceRecord>,
     fees: List<FeeRecord>,
     notifications: List<SchoolNotification>,
-    onSubmitPaymentRef: (FeeRecord, String, String) -> Unit
+    onSubmitPaymentRef: (FeeRecord, String, String) -> Unit,
+    onNavigateTab: (MainTab) -> Unit
 ) {
     val strings = LocalAppStrings.current
     var selectedStudentId by remember(students) { mutableStateOf(students.firstOrNull()?.id ?: "") }
@@ -702,6 +710,44 @@ private fun ParentDashboardSection(
             accentColor = AmberWarning,
             modifier = Modifier.weight(1f)
         )
+    }
+
+    val childQrPayload = remember(school.id, school.joinCode, selectedChild.id, selectedChild.admissionNo, selectedChild.academicYear) {
+        EduNexQrCode.buildStudentQrPayload(
+            schoolId = school.id,
+            schoolCode = school.joinCode,
+            studentId = selectedChild.id,
+            admissionNo = selectedChild.admissionNo,
+            academicYear = selectedChild.academicYear.ifBlank { school.academicYear },
+            cardSerial = "ID-${school.joinCode}-${selectedChild.admissionNo}"
+        )
+    }
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            QrCodeMatrixView(
+                payload = childQrPayload,
+                label = selectedChild.admissionNo,
+                size = 96.dp
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(strings.digitalIdCardTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("${selectedChild.fullName} • ${selectedChild.className}-${selectedChild.section}", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onNavigateTab(MainTab.ATTENDANCE) }) { Text(strings.navAttendance) }
+                    OutlinedButton(onClick = { onNavigateTab(MainTab.FEES) }) { Text(strings.navFees) }
+                }
+            }
+        }
     }
 
     SectionHeader(title = strings.navFees)
@@ -825,47 +871,121 @@ private fun ParentDashboardSection(
 @Composable
 private fun StudentDashboardSection(
     isHindi: Boolean,
+    school: School,
     students: List<Student>,
     attendance: List<AttendanceRecord>,
     fees: List<FeeRecord>,
-    notifications: List<SchoolNotification>
+    notifications: List<SchoolNotification>,
+    onNavigateTab: (MainTab) -> Unit
 ) {
     val strings = LocalAppStrings.current
     val student = students.firstOrNull()
     if (student == null) {
-        EmptyStateCard(title = strings.noRecordsTitle, subtitle = strings.noRecordsSubtitle)
+        EmptyStateCard(
+            title = if (isHindi) "छात्र प्रोफ़ाइल लिंकिंग लंबित" else "Student Account Awaiting Admission Link",
+            subtitle = if (isHindi) {
+                "प्रवेश संख्या (Admission No) से आपका छात्र रिकॉर्ड सक्रिय होने पर यहाँ उपस्थिति, फीस और QR ID दिखेगा।"
+            } else {
+                "Ask your School Admin to approve your STUDENT membership using your exact Admission Number so your attendance, fees, and Digital QR ID appear here."
+            }
+        )
         return
     }
     val studentAtt = attendance.filter { it.studentId == student.id }
     val present = studentAtt.count { it.status == AttendanceStatus.PRESENT.name || it.status == AttendanceStatus.LATE.name }
     val pct = if (studentAtt.isEmpty()) 100 else (present * 100) / studentAtt.size
+    val pendingInr = fees.filter { it.studentId == student.id }.sumOf { it.pendingAmountInr }
+    val pendingCount = fees.count { it.studentId == student.id && it.status != FeeStatus.PAID.name }
 
     Card(
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(student.fullName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text("${student.className}-${student.section} • Roll #${student.rollNumber} • Adm: ${student.admissionNo}", style = MaterialTheme.typography.bodyMedium)
-            Text("${strings.todaysAttendance}: $pct% ($present/${studentAtt.size})", style = MaterialTheme.typography.labelLarge, color = EmeraldSuccess)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                KpiMetricCard(
+                    title = strings.todaysAttendance,
+                    value = "$pct%",
+                    subtitle = "$present/${studentAtt.size}",
+                    icon = Icons.Filled.FactCheck,
+                    accentColor = EmeraldSuccess,
+                    modifier = Modifier.weight(1f)
+                )
+                KpiMetricCard(
+                    title = strings.pendingFees,
+                    value = formatInr(pendingInr),
+                    subtitle = "$pendingCount pending",
+                    icon = Icons.Filled.CurrencyRupee,
+                    accentColor = AmberWarning,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onNavigateTab(MainTab.ATTENDANCE) }, modifier = Modifier.weight(1f)) {
+                    Text(strings.navAttendance)
+                }
+                OutlinedButton(onClick = { onNavigateTab(MainTab.FEES) }, modifier = Modifier.weight(1f)) {
+                    Text(strings.navFees)
+                }
+            }
         }
     }
 
-    val pendingCount = fees.count { it.studentId == student.id && it.status != FeeStatus.PAID.name }
-    Text(
-        text = if (isHindi) "बकाया शुल्क चालान: $pendingCount" else "Pending Fee Invoices: $pendingCount",
-        style = MaterialTheme.typography.titleSmall
-    )
-    notifications.take(4).forEach { notice ->
-        Card(
-            shape = MaterialTheme.shapes.medium,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+    val qrPayload = remember(school.id, school.joinCode, student.id, student.admissionNo, student.academicYear) {
+        EduNexQrCode.buildStudentQrPayload(
+            schoolId = school.id,
+            schoolCode = school.joinCode,
+            studentId = student.id,
+            admissionNo = student.admissionNo,
+            academicYear = student.academicYear.ifBlank { school.academicYear },
+            cardSerial = "ID-${school.joinCode}-${student.admissionNo}"
+        )
+    }
+    Card(
+        shape = MaterialTheme.shapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text(notice.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Text(notice.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            QrCodeMatrixView(
+                payload = qrPayload,
+                label = student.admissionNo,
+                size = 112.dp,
+                modifier = Modifier.testTag("student_dashboard_qr_pass")
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(strings.digitalIdCardTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Text("${school.schoolName} (${school.joinCode})", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    if (isHindi) "स्कूल सत्यापन और गेट पास के लिए मान्य QR।" else "Official QR pass for campus verification and receipts.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+
+    if (notifications.isNotEmpty()) {
+        SectionHeader(title = strings.navNotices)
+        notifications.take(4).forEach { notice ->
+            Card(
+                shape = MaterialTheme.shapes.medium,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Text(notice.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(notice.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }

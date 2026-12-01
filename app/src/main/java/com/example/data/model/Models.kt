@@ -213,6 +213,15 @@ enum class SchoolNavSection(
 
 @Keep
 @IgnoreExtraProperties
+data class NotificationPrefs(
+    val enabled: Boolean = true,
+    val attendanceAlerts: Boolean = true,
+    val feeAlerts: Boolean = true,
+    val announcements: Boolean = true
+)
+
+@Keep
+@IgnoreExtraProperties
 data class UserProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -224,6 +233,7 @@ data class UserProfile(
     val activeRole: String = UserRole.SCHOOL_OWNER.name,
     val language: String = "en",
     val darkMode: Boolean = false,
+    val notificationPrefs: NotificationPrefs? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -323,6 +333,7 @@ data class Student(
     val parentName: String = "",
     val parentPhone: String = "",
     val parentEmail: String? = null,
+    val studentUid: String? = null,
     val parentUid: String? = null,
     val parentUids: List<String> = emptyList(),
     val academicYearId: String = "",
@@ -408,6 +419,7 @@ data class AttendanceRecord(
     val markedByUid: String? = null,
     val markedByName: String = "",
     val markedByRole: String? = null,
+    val studentUid: String? = null,
     val parentUid: String? = null,
     val parentUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -443,6 +455,7 @@ data class FeeRecord(
     val receiptNumber: String? = null,
     val paymentMethod: String? = null,
     val paymentReference: String? = null,
+    val studentUid: String? = null,
     val parentUid: String? = null,
     val parentUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -471,6 +484,11 @@ data class SchoolNotification(
     val category: String = NotificationCategory.ANNOUNCEMENT.name,
     val targetRole: String = "ALL",
     val senderName: String = "",
+    val targetUids: List<String> = emptyList(),
+    val studentId: String? = null,
+    val dedupKey: String? = null,
+    val readByUids: List<String> = emptyList(),
+    val deepLinkSection: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

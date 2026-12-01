@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { CalendarCheck, CheckCheck, Download, Save, Users } from "lucide-react";
+import { CalendarCheck, CheckCheck, Download, QrCode, Save, Users } from "lucide-react";
 import { t, type AppLang } from "../i18n/strings";
+import { QrPassVerifyModal } from "../components/QrCodeCard";
 import {
   Phase4Analytics,
   Phase4Permissions,
@@ -104,11 +105,13 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
   const canManageTeachers = Phase4Permissions.canManageTeacherAttendance(activeRole);
   const canViewTeacherTab = Phase4Permissions.canViewOwnTeacherAttendance(activeRole);
   const isParent = activeRole === "PARENT";
+  const isStudent = activeRole === "STUDENT";
 
   const activeYears = useMemo(() => academicYears.filter((y) => !y.archived), [academicYears]);
   const defaultYear = activeYears.find((y) => y.isCurrent) || activeYears[0] || null;
 
   const [tab, setTab] = useState<AttendanceTab>("STUDENT_MARK");
+  const [qrVerifyOpen, setQrVerifyOpen] = useState(false);
   const [selectedYearId, setSelectedYearId] = useState(defaultYear?.id || "default");
   const [selectedClassName, setSelectedClassName] = useState("ALL");
   const [selectedSection, setSelectedSection] = useState("ALL");
@@ -294,18 +297,36 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
     );
   }
 
-  if (isParent) {
+  if (isParent || isStudent) {
     const childStats = Phase4Analytics.computeStatsFromStatuses(attendance.map((a) => a.status));
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-        <div className="card">
-          <h2 style={{ margin: 0 }}>
-            {lang === "hi" ? "बच्चे की उपस्थिति (केवल पढ़ने योग्य)" : "Linked Child Attendance (Read-Only)"}
-          </h2>
-          <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
-            {school.schoolName} • {students.map((s) => `${s.fullName} (${s.className}-${s.section})`).join(", ") || "Linked Student"}
-          </p>
+        <div className="card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+          <div>
+            <h2 style={{ margin: 0 }}>
+              {isStudent
+                ? lang === "hi"
+                  ? "मेरी उपस्थिति रिकॉर्ड (केवल पढ़ने योग्य)"
+                  : "My Attendance Record (Read-Only)"
+                : lang === "hi"
+                ? "बच्चे की उपस्थिति (केवल पढ़ने योग्य)"
+                : "Linked Child Attendance (Read-Only)"}
+            </h2>
+            <p style={{ color: "var(--text-muted)", marginBottom: 0 }}>
+              {school.schoolName} • {students.map((s) => `${s.fullName} (${s.className}-${s.section})`).join(", ") || (isStudent ? "My Profile" : "Linked Student")}
+            </p>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={() => setQrVerifyOpen(true)}>
+            <QrCode size={14} /> {t(lang, "verifyQrPass")}
+          </button>
         </div>
+        <QrPassVerifyModal
+          open={qrVerifyOpen}
+          onClose={() => setQrVerifyOpen(false)}
+          school={school}
+          students={students}
+          receipts={[]}
+        />
         <div className="kpi-grid">
           <div className="kpi-card">
             <span className="kpi-label">Attendance %</span>
@@ -436,7 +457,11 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
             {school.schoolName} • {resolvedYearName} • Role: {activeRole}
           </div>
         </div>
-        <div className="tabs" role="tablist" aria-label="Attendance Workspace Tabs" style={{ borderBottom: "none", paddingBottom: 0 }}>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <button type="button" className="btn btn-sm" onClick={() => setQrVerifyOpen(true)}>
+            <QrCode size={14} /> {t(lang, "verifyQrPass")}
+          </button>
+          <div className="tabs" role="tablist" aria-label="Attendance Workspace Tabs" style={{ borderBottom: "none", paddingBottom: 0 }}>
           {canMarkStudents && (
             <button
               type="button"
@@ -472,6 +497,7 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
               {t(lang, "teacherAttendance")}
             </button>
           )}
+          </div>
         </div>
       </div>
 
@@ -1072,6 +1098,13 @@ export const AttendancePage: React.FC<AttendancePageProps> = ({
           )}
         </div>
       )}
+      <QrPassVerifyModal
+        open={qrVerifyOpen}
+        onClose={() => setQrVerifyOpen(false)}
+        school={school}
+        students={students}
+        receipts={[]}
+      />
     </div>
   );
 };

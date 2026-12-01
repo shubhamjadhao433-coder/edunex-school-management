@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from "react";
 import { Archive, ArrowLeft, ArrowRightLeft, FilePlus2, Printer, RotateCcw, ShieldAlert } from "lucide-react";
 import { t, type AppLang } from "../i18n/strings";
+import { QrCodeSvgCard } from "../components/QrCodeCard";
+import { buildStudentQrPayload } from "../lib/qrMatrix";
 import {
   effectivePaidAmountInr,
   netPayableInr,
@@ -110,7 +112,8 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
   onTransferStudent,
   onArchiveStudent,
 }) => {
-  const student = students.find((s) => s.id === studentId) || null;
+  const student =
+    (studentId === "me" ? students[0] : students.find((s) => s.id === studentId)) || null;
   const [tab, setTab] = useState<ProfileTab>("OVERVIEW");
   const [transferOpen, setTransferOpen] = useState(false);
   const [medicalSavedMsg, setMedicalSavedMsg] = useState<string | null>(null);
@@ -170,8 +173,12 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <div className="card no-print" style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <button type="button" className="btn btn-sm" onClick={() => navigate("/dashboard/students")}>
-            <ArrowLeft size={14} /> {t(lang, "students")}
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => navigate(activeRole === "STUDENT" ? "/dashboard" : "/dashboard/students")}
+          >
+            <ArrowLeft size={14} /> {activeRole === "STUDENT" ? t(lang, "dashboard") : t(lang, "students")}
           </button>
           <div>
             <h2 style={{ margin: 0 }}>{student.fullName}</h2>
@@ -203,10 +210,10 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
         </div>
       </div>
 
-      {/* Printable Student ID Card Summary */}
+      {/* Printable Student ID Card Summary + Digital QR Pass */}
       <div className="card" style={{ borderLeft: "4px solid var(--primary)" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
-          <div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 14 }}>
+          <div style={{ flex: 1, minWidth: 240 }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text-muted)" }}>
               {school?.schoolName || "EDUNEXONE CAMPUS"} • STUDENT ID CARD
             </div>
@@ -218,13 +225,27 @@ export const StudentProfilePage: React.FC<StudentProfilePageProps> = ({
               </strong>{" "}
               • Roll #{student.rollNumber}
             </div>
-            <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
+            <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 8 }}>
               Guardian: {student.parentName} ({student.parentPhone}) • Blood Group: {student.bloodGroup || "N/A"}
             </div>
+            <span className={`badge ${student.archived ? "badge-warn" : "badge-success"}`}>
+              {student.archived ? "ARCHIVED" : student.status}
+            </span>
           </div>
-          <span className={`badge ${student.archived ? "badge-warn" : "badge-success"}`}>
-            {student.archived ? "ARCHIVED" : student.status}
-          </span>
+          {school && (
+            <QrCodeSvgCard
+              sizePx={116}
+              label={`ID • ${student.admissionNo}`}
+              payload={buildStudentQrPayload({
+                schoolId: school.id,
+                schoolCode: school.joinCode,
+                studentId: student.id,
+                admissionNo: student.admissionNo,
+                academicYear: student.academicYear || school.academicYear,
+                cardSerial: `ID-${school.joinCode}-${student.admissionNo}`,
+              })}
+            />
+          )}
         </div>
       </div>
 

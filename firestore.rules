@@ -29,11 +29,15 @@ service cloud.firestore {
 
     // Token-only Super Admin check (safe inside `allow list` and collectionGroup queries with zero DB reads)
     function isSuperAdminToken() {
-      return isSignedIn() &&
-             'email' in request.auth.token &&
-             'email_verified' in request.auth.token &&
-             request.auth.token.email == 'shubhamjadhao433@gmail.com' &&
-             request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        ('superAdmin' in request.auth.token && request.auth.token.superAdmin == true) ||
+        (
+          'email' in request.auth.token &&
+          'email_verified' in request.auth.token &&
+          request.auth.token.email == 'shubhamjadhao433@gmail.com' &&
+          request.auth.token.email_verified == true
+        )
+      );
     }
 
     // Full Super Admin check (for single-doc get/create/update/delete)
@@ -415,7 +419,7 @@ service cloud.firestore {
     // 4. Users Collection (Strict PII Isolation)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isSuperAdmin());
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isSuperAdminToken());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isSuperAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(userId) &&
@@ -443,12 +447,32 @@ service cloud.firestore {
                        );
 
       allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isSuperAdmin());
+
+      // Device FCM Token Registry (Owner-scoped)
+      match /fcm_tokens/{tokenId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow create, update: if isSignedIn() &&
+                                 request.auth.uid == userId &&
+                                 isValidId(tokenId) &&
+                                 incoming().token is string &&
+                                 incoming().token.size() >= 10 &&
+                                 incoming().token.size() <= 512 &&
+                                 incoming().platform in ['android', 'web'] &&
+                                 isValidTimestamp(incoming().updatedAt);
+        allow delete: if isSignedIn() && request.auth.uid == userId && isValidId(tokenId);
+      }
+    }
+
+    // 4b. Super Admin Registry (Client get only for own doc or super admin; zero list or client write)
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isSuperAdmin());
+      allow list, write: if false;
     }
 
     // 5. Configurable Subscription Plans (Super Admin manages; signed-in users query active == true)
     match /subscription_plans/{planId} {
       allow get: if isSignedIn() && isValidId(planId) && (isSuperAdmin() || (resource != null && resource.data.active == true));
-      allow list: if isSignedIn() && (resource.data.active == true || isSuperAdminToken());
+      allow list: if isSignedIn() && (resource.data.active == true || isSuperAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(planId) &&
@@ -492,13 +516,13 @@ service cloud.firestore {
 
     // 6b. Super Admin Collection Group Analytics Queries (Read-only for verified Super Admin)
     match /{path=**}/students/{studentId} {
-      allow list: if isSuperAdminToken();
+      allow list: if isSuperAdmin();
     }
     match /{path=**}/teachers/{teacherId} {
-      allow list: if isSuperAdminToken();
+      allow list: if isSuperAdmin();
     }
     match /{path=**}/fees/{feeId} {
-      allow list: if isSuperAdminToken();
+      allow list: if isSuperAdmin();
     }
 
     // 7. Schools Tenant Collection & Subcollections
@@ -510,7 +534,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         resource.data.ownerId == request.auth.uid ||
         request.auth.uid in resource.data.memberUids ||
-        isSuperAdminToken()
+        isSuperAdmin()
       );
 
       allow create: if isSignedIn() &&
@@ -589,7 +613,7 @@ service cloud.firestore {
         allow list: if isSignedIn() && (
           resource.data.schoolOwnerId == request.auth.uid ||
           resource.data.memberUid == request.auth.uid ||
-          isSuperAdminToken()
+          isSuperAdmin()
         );
 
         allow create: if isSignedIn() &&
@@ -666,7 +690,7 @@ service cloud.firestore {
           request.auth.uid == resource.data.parentUid ||
           ('parentUids' in resource.data && request.auth.uid in resource.data.parentUids) ||
           (request.auth.uid in resource.data.accessibleUids && !hasActiveMemberRole(schoolId, ['PARENT', 'STUDENT'])) ||
-          isSuperAdminToken()
+          isSuperAdmin()
         );
 
         allow create: if isSignedIn() &&
@@ -705,7 +729,7 @@ service cloud.firestore {
           resource.data.schoolOwnerId == request.auth.uid ||
           isSchoolFinanceOrLeadership(schoolId) ||
           ('teacherUid' in resource.data && resource.data.teacherUid == request.auth.uid) ||
-          isSuperAdminToken()
+          isSuperAdmin()
         );
 
         allow create: if isSignedIn() &&
@@ -745,7 +769,7 @@ service cloud.firestore {
           ))
         );
         allow list: if isSignedIn() && (
-          isSuperAdminToken() ||
+          isSuperAdmin() ||
           resource.data.schoolOwnerId == request.auth.uid ||
           isAuthorizedSchoolAdminOrOwner(schoolId) ||
           ('studentUid' in resource.data && resource.data.studentUid == request.auth.uid) ||
@@ -808,7 +832,7 @@ service cloud.firestore {
           ))
         );
         allow list: if isSignedIn() && (
-          isSuperAdminToken() ||
+          isSuperAdmin() ||
           resource.data.schoolOwnerId == request.auth.uid ||
           isAuthorizedSchoolAdminOrOwner(schoolId) ||
           ('teacherUid' in resource.data && resource.data.teacherUid == request.auth.uid)
@@ -837,7 +861,7 @@ service cloud.firestore {
 
       // 7e-0. Fee Structures Subcollection (Finance/Leadership manage; school members read)
       match /fee_structures/{structureId} {
-        allow get, list: if isSignedIn() && (isSuperAdminToken() || isSchoolMemberOrOwner(schoolId));
+        allow get, list: if isSignedIn() && (isSuperAdmin() || isSchoolMemberOrOwner(schoolId));
 
         allow create: if isSignedIn() &&
                          isValidId(schoolId) &&
@@ -874,7 +898,7 @@ service cloud.firestore {
           ))
         );
         allow list: if isSignedIn() && (
-          isSuperAdminToken() ||
+          isSuperAdmin() ||
           resource.data.schoolOwnerId == request.auth.uid ||
           isSchoolFinanceOrLeadership(schoolId) ||
           ('studentUid' in resource.data && resource.data.studentUid == request.auth.uid) ||
@@ -915,6 +939,9 @@ service cloud.firestore {
                            (
                              isSchoolFinanceOrLeadership(schoolId) &&
                              existing().status != 'PAID' &&
+                             (!('paidAmountInr' in existing()) || !('paidAmountInr' in incoming()) || incoming().paidAmountInr >= existing().paidAmountInr) &&
+                             (!('paidAmountInr' in existing()) || existing().paidAmountInr == 0 || (incoming().discountInr == existing().discountInr && incoming().lateFeeInr == existing().lateFeeInr)) &&
+                             (incoming().status != 'PAID' || (('paidAmountInr' in incoming()) && incoming().paidAmountInr == (incoming().amountInr - incoming().discountInr + incoming().lateFeeInr))) &&
                              incoming().diff(existing()).affectedKeys().hasOnly([
                                'status', 'discountInr', 'lateFeeInr', 'paidAmountInr', 'lastPaymentDate',
                                'receiptNumber', 'paymentMethod', 'paymentReference', 'accessibleUids',
@@ -950,7 +977,7 @@ service cloud.firestore {
           ))
         );
         allow list: if isSignedIn() && (
-          isSuperAdminToken() ||
+          isSuperAdmin() ||
           resource.data.schoolOwnerId == request.auth.uid ||
           isSchoolFinanceOrLeadership(schoolId) ||
           ('studentUid' in resource.data && resource.data.studentUid == request.auth.uid) ||
@@ -983,7 +1010,7 @@ service cloud.firestore {
           ))
         );
         allow list: if isSignedIn() && (
-          isSuperAdminToken() ||
+          isSuperAdmin() ||
           resource.data.schoolOwnerId == request.auth.uid ||
           isAuthorizedSchoolAdminOrOwner(schoolId) ||
           (
@@ -1057,7 +1084,7 @@ service cloud.firestore {
       // 7g. Restricted Student Medical Notes (Owner / School Admin / Principal / Super Admin ONLY)
       match /student_medical_notes/{studentId} {
         allow get: if isSignedIn() && isValidId(schoolId) && isValidId(studentId) && (isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId));
-        allow list: if isSignedIn() && (isSuperAdminToken() || isAuthorizedSchoolAdminOrOwner(schoolId));
+        allow list: if isSignedIn() && (isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId));
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(studentId) &&
                                  isValidPhase3Base(incoming(), schoolId) &&
                                  incoming().studentId == studentId &&
@@ -1068,7 +1095,7 @@ service cloud.firestore {
       // 7h. Staff & Teacher Sensitive HR/Compensation Subcollection
       match /staff_hr_compensation/{personId} {
         allow get: if isSignedIn() && isValidId(schoolId) && isValidId(personId) && (isSuperAdmin() || isSchoolFinanceOrLeadership(schoolId));
-        allow list: if isSignedIn() && (isSuperAdminToken() || isSchoolFinanceOrLeadership(schoolId));
+        allow list: if isSignedIn() && (isSuperAdmin() || isSchoolFinanceOrLeadership(schoolId));
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(personId) &&
                                  isValidPhase3Base(incoming(), schoolId) &&
                                  (isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId));
@@ -1082,7 +1109,7 @@ service cloud.firestore {
           (resource != null && 'staffUid' in existing() && existing().staffUid == request.auth.uid)
         );
         allow list: if isSignedIn() && (
-          isSuperAdminToken() || isSchoolFinanceOrLeadership(schoolId) ||
+          isSuperAdmin() || isSchoolFinanceOrLeadership(schoolId) ||
           ('staffUid' in resource.data && resource.data.staffUid == request.auth.uid)
         );
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(staffId) &&
@@ -1096,7 +1123,7 @@ service cloud.firestore {
 
       // 7j. Academic Structure (Academic Years, Classes, Sections, Subjects, Teacher Assignments)
       match /academic_years/{yearId} {
-        allow get, list: if isSignedIn() && (isSuperAdminToken() || isSchoolMemberOrOwner(schoolId));
+        allow get, list: if isSignedIn() && (isSuperAdmin() || isSchoolMemberOrOwner(schoolId));
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(yearId) &&
                                  isValidPhase3Base(incoming(), schoolId) &&
                                  incoming().name is string && incoming().name.size() >= 2 &&
@@ -1105,7 +1132,7 @@ service cloud.firestore {
       }
 
       match /subjects/{subjectId} {
-        allow get, list: if isSignedIn() && (isSuperAdminToken() || isSchoolMemberOrOwner(schoolId));
+        allow get, list: if isSignedIn() && (isSuperAdmin() || isSchoolMemberOrOwner(schoolId));
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(subjectId) &&
                                  isValidPhase3Base(incoming(), schoolId) &&
                                  incoming().name is string && incoming().name.size() >= 1 &&
@@ -1114,7 +1141,7 @@ service cloud.firestore {
       }
 
       match /classes/{classId} {
-        allow get, list: if isSignedIn() && (isSuperAdminToken() || isSchoolMemberOrOwner(schoolId));
+        allow get, list: if isSignedIn() && (isSuperAdmin() || isSchoolMemberOrOwner(schoolId));
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(classId) &&
                                  isValidPhase3Base(incoming(), schoolId) &&
                                  incoming().name is string && incoming().name.size() >= 1 &&
@@ -1124,7 +1151,7 @@ service cloud.firestore {
       }
 
       match /sections/{sectionId} {
-        allow get, list: if isSignedIn() && (isSuperAdminToken() || isSchoolMemberOrOwner(schoolId));
+        allow get, list: if isSignedIn() && (isSuperAdmin() || isSchoolMemberOrOwner(schoolId));
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(sectionId) &&
                                  isValidPhase3Base(incoming(), schoolId) &&
                                  incoming().classId is string && incoming().classId.size() >= 1 &&
@@ -1134,7 +1161,7 @@ service cloud.firestore {
       }
 
       match /teacher_subject_assignments/{assignmentId} {
-        allow get, list: if isSignedIn() && (isSuperAdminToken() || isSchoolMemberOrOwner(schoolId));
+        allow get, list: if isSignedIn() && (isSuperAdmin() || isSchoolMemberOrOwner(schoolId));
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(assignmentId) &&
                                  isValidPhase3Base(incoming(), schoolId) &&
                                  (isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId));
@@ -1142,7 +1169,7 @@ service cloud.firestore {
       }
 
       match /teacher_class_assignments/{assignmentId} {
-        allow get, list: if isSignedIn() && (isSuperAdminToken() || isSchoolMemberOrOwner(schoolId));
+        allow get, list: if isSignedIn() && (isSuperAdmin() || isSchoolMemberOrOwner(schoolId));
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(assignmentId) &&
                                  isValidPhase3Base(incoming(), schoolId) &&
                                  (isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId));
@@ -1156,7 +1183,7 @@ service cloud.firestore {
           (resource != null && request.auth.uid in existing().accessibleUids)
         );
         allow list: if isSignedIn() && (
-          isSuperAdminToken() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
           request.auth.uid in resource.data.accessibleUids
         );
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(enrollmentId) &&
@@ -1172,7 +1199,7 @@ service cloud.firestore {
           (resource != null && existing().parentUid == request.auth.uid)
         );
         allow list: if isSignedIn() && (
-          isSuperAdminToken() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
           resource.data.parentUid == request.auth.uid
         );
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(parentId) &&
@@ -1188,7 +1215,7 @@ service cloud.firestore {
           (resource != null && existing().parentUid == request.auth.uid && existing().status == 'VERIFIED')
         );
         allow list: if isSignedIn() && (
-          isSuperAdminToken() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
           (resource.data.parentUid == request.auth.uid && resource.data.status == 'VERIFIED')
         );
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(linkId) &&
@@ -1206,7 +1233,7 @@ service cloud.firestore {
           (resource != null && existing().restrictedAccess == false && request.auth.uid in existing().accessibleUids)
         );
         allow list: if isSignedIn() && (
-          isSuperAdminToken() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
           (resource.data.restrictedAccess == false && request.auth.uid in resource.data.accessibleUids)
         );
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(docId) &&
@@ -1222,7 +1249,7 @@ service cloud.firestore {
           (resource != null && existing().restrictedAccess == false && existing().ownerEntityId == request.auth.uid)
         );
         allow list: if isSignedIn() && (
-          isSuperAdminToken() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
           (resource.data.restrictedAccess == false && resource.data.ownerEntityId == request.auth.uid)
         );
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(docId) &&
@@ -1234,7 +1261,7 @@ service cloud.firestore {
 
       match /student_transfers/{transferId} {
         allow get, list: if isSignedIn() && (
-          isSuperAdminToken() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
           request.auth.uid in resource.data.accessibleUids
         );
         allow create: if isSignedIn() && isValidId(schoolId) && isValidId(transferId) &&
@@ -1245,7 +1272,7 @@ service cloud.firestore {
 
       match /student_promotions/{promotionId} {
         allow get, list: if isSignedIn() && (
-          isSuperAdminToken() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
           request.auth.uid in resource.data.accessibleUids
         );
         allow create: if isSignedIn() && isValidId(schoolId) && isValidId(promotionId) &&
@@ -1260,7 +1287,7 @@ service cloud.firestore {
           (resource != null && request.auth.uid in existing().accessibleUids)
         );
         allow list: if isSignedIn() && (
-          isSuperAdminToken() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
+          isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId) ||
           request.auth.uid in resource.data.accessibleUids
         );
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(cardId) &&
@@ -1279,7 +1306,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         resource.data.actorUid == request.auth.uid ||
         resource.data.schoolOwnerId == request.auth.uid ||
-        isSuperAdminToken()
+        isSuperAdmin()
       );
 
       allow create: if isSignedIn() &&
@@ -1298,7 +1325,7 @@ service cloud.firestore {
     // 9. Support Tickets (Extended lifecycle, assignment, notes & resolution tracking)
     match /support_tickets/{ticketId} {
       allow get: if isSignedIn() && isValidId(ticketId) && (isSuperAdmin() || (resource != null && existing().userId == request.auth.uid));
-      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isSuperAdminToken());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isSuperAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(ticketId) &&

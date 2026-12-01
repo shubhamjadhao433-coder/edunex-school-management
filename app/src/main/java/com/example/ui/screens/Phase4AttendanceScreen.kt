@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,6 +65,8 @@ import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceSession
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.ClassSection
+import com.example.data.model.FeePaymentRecord
+import com.example.data.model.IdCardRecord
 import com.example.data.model.Phase4Analytics
 import com.example.data.model.Phase4Permissions
 import com.example.data.model.Phase4Validator
@@ -78,6 +81,7 @@ import com.example.localization.LocalAppStrings
 import com.example.ui.components.BadgeTone
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.KpiMetricCard
+import com.example.ui.components.QrPassVerifyDialog
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPillBadge
 import com.example.ui.theme.AmberWarning
@@ -126,14 +130,18 @@ fun Phase4AttendanceScreen(
         academicYearName: String,
         existingRecord: TeacherAttendanceRecord?
     ) -> Unit,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    idCards: List<IdCardRecord> = emptyList(),
+    feePayments: List<FeePaymentRecord> = emptyList()
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
+    var showQrVerifyDialog by remember { mutableStateOf(false) }
 
-    if (activeRole == UserRole.PARENT) {
+    if (activeRole == UserRole.PARENT || activeRole == UserRole.STUDENT) {
         ParentAttendanceReadOnlyView(
             isHindi = isHindi,
+            isStudentSelf = activeRole == UserRole.STUDENT,
             students = students,
             attendance = attendance
         )
@@ -329,6 +337,14 @@ fun Phase4AttendanceScreen(
                                             }
                                         }
                                     )
+                                    OutlinedButton(
+                                        onClick = { showQrVerifyDialog = true },
+                                        modifier = Modifier.testTag("attendance_verify_qr_button")
+                                    ) {
+                                        Icon(Icons.Filled.QrCode2, contentDescription = strings.verifyQrPassBtn)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(strings.verifyQrPassBtn)
+                                    }
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         OutlinedTextField(
                                             value = dateKey,
@@ -1015,6 +1031,16 @@ fun Phase4AttendanceScreen(
             }
         }
     }
+    if (showQrVerifyDialog) {
+        QrPassVerifyDialog(
+            isHindi = isHindi,
+            school = school,
+            students = students,
+            receipts = feePayments,
+            idCards = idCards,
+            onDismiss = { showQrVerifyDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -1060,6 +1086,7 @@ private fun TeacherAttendanceRowCard(
 @Composable
 private fun ParentAttendanceReadOnlyView(
     isHindi: Boolean,
+    isStudentSelf: Boolean,
     students: List<Student>,
     attendance: List<AttendanceRecord>
 ) {
@@ -1082,10 +1109,19 @@ private fun ParentAttendanceReadOnlyView(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    SectionHeader(if (isHindi) "बच्चे की उपस्थिति" else "Linked Child Attendance")
+                    SectionHeader(
+                        if (isStudentSelf) {
+                            if (isHindi) "मेरी उपस्थिति" else "My Attendance Record"
+                        } else {
+                            if (isHindi) "बच्चे की उपस्थिति" else "Linked Child Attendance"
+                        }
+                    )
                     Text(
                         students.joinToString(", ") { "${it.fullName} (${it.className}-${it.section})" }
-                            .ifBlank { "No linked student profile yet." },
+                            .ifBlank {
+                                if (isStudentSelf) "Your student account is awaiting admission ID linking by school admin."
+                                else "No linked student profile yet."
+                            },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

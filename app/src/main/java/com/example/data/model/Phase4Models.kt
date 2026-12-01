@@ -147,6 +147,7 @@ data class FeePaymentRecord(
     val recordedByUid: String = "",
     val recordedByName: String = "",
     val schoolName: String = "",
+    val studentUid: String? = null,
     val parentUid: String? = null,
     val parentUids: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null

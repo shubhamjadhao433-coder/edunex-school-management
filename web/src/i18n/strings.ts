@@ -49,6 +49,13 @@ export const STRINGS = {
     feeReports: "Fee Reports",
     recordPayment: "Record Payment",
     assignFees: "Assign Fees",
+    myIdCard: "My Digital ID",
+    verifyQrPass: "Verify QR Pass",
+    digitalIdCard: "Digital Student QR Pass",
+    markAllRead: "Mark All Read",
+    alertPrefs: "Alert Preferences",
+    unreadAlerts: "Unread",
+    moreMenu: "More",
   },
   hi: {
     brand: "एड्यूनेक्सवन (EduNexOne)",
@@ -98,6 +105,13 @@ export const STRINGS = {
     feeReports: "फीस रिपोर्ट",
     recordPayment: "भुगतान दर्ज करें",
     assignFees: "फीस आवंटित करें",
+    myIdCard: "मेरा डिजिटल ID",
+    verifyQrPass: "QR पास सत्यापित करें",
+    digitalIdCard: "डिजिटल छात्र QR पास",
+    markAllRead: "सभी पढ़ा चिह्नित करें",
+    alertPrefs: "अलर्ट प्राथमिकताएँ",
+    unreadAlerts: "अपठित",
+    moreMenu: "अधिक",
   },
 } as const;
 

@@ -12,6 +12,13 @@ import {
   readFirebaseEnv,
 } from "./lib/firebase";
 import {
+  buildReceiptQrPayload,
+  buildStudentQrPayload,
+  crc16Hex,
+  encodeQrMatrix,
+  verifyQrPayload,
+} from "./lib/qrMatrix";
+import {
   effectivePaidAmountInr,
   netPayableInr,
   pendingAmountInr,
@@ -656,5 +663,120 @@ describe("EduNexOne Web Application", () => {
       />
     );
     expect(screen.getByText(/Parent Fee Ledger & Payment Receipts/i)).toBeInTheDocument();
+  });
+
+  it("9. QR Pass encoding, CRC16 parity, tamper & cross-campus rejection, and Verification modal", () => {
+    const stuPayload = buildStudentQrPayload({
+      schoolId: sampleSchool.id,
+      schoolCode: sampleSchool.joinCode,
+      studentId: sampleStudents[0].id,
+      admissionNo: sampleStudents[0].admissionNo,
+      academicYear: "2026-27",
+      cardSerial: "ID-BVM101-ADM-2401",
+    });
+    expect(stuPayload.startsWith("EDUNEX|V1|STUDENT|school_bvm|BVM101|stu_1|ADM-2401|2026-27|")).toBe(true);
+    expect(crc16Hex(stuPayload.split("|").slice(0, -1).join("|"))).toBe(stuPayload.split("|").pop());
+
+    const matrix = encodeQrMatrix(stuPayload);
+    expect(matrix.size).toBeGreaterThanOrEqual(21);
+    expect(matrix.modules).toHaveLength(matrix.size * matrix.size);
+
+    const validStu = verifyQrPayload(stuPayload, {
+      school: sampleSchool,
+      students: sampleStudents,
+      receipts: [],
+    });
+    expect(validStu.isChecksumValid).toBe(true);
+    expect(validStu.isMatchedInSchool).toBe(true);
+    expect(validStu.headline).toContain("Aarav Deshmukh");
+
+    // Tampered payload rejected
+    const tampered = stuPayload.replace("ADM-2401", "ADM-9999");
+    const tamperedRes = verifyQrPayload(tampered, {
+      school: sampleSchool,
+      students: sampleStudents,
+      receipts: [],
+    });
+    expect(tamperedRes.isChecksumValid).toBe(false);
+    expect(tamperedRes.headline).toContain("Tampered");
+
+    // Cross-campus payload rejected even with valid checksum
+    const foreignPayload = buildReceiptQrPayload({
+      schoolId: "other_school",
+      schoolCode: "OTH1",
+      receiptNumber: "RCP-999",
+      studentId: "stu_1",
+      amountPaidInr: 1000,
+      paymentDate: "2026-11-26",
+    });
+    const crossCampus = verifyQrPayload(foreignPayload, {
+      school: sampleSchool,
+      students: sampleStudents,
+      receipts: [],
+    });
+    expect(crossCampus.isChecksumValid).toBe(true);
+    expect(crossCampus.isMatchedInSchool).toBe(false);
+    expect(crossCampus.headline).toContain("Cross-Campus");
+  });
+
+  it("10. Phase 4B STUDENT portal renders Digital ID with QR & read-only Fees/Attendance, plus Phase 5 Notifications prefs", () => {
+    const { unmount: unmountStuDash } = render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard",
+          activeRole: "STUDENT",
+          userUid: "stu_uid_1",
+          students: [{ ...sampleStudents[0], studentUid: "stu_uid_1" }],
+        })}
+      />
+    );
+    expect(screen.getByText(/Student Self-Service Portal & Digital ID/i)).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: /QR Code for ID-BVM101-ADM-2401/i })).toBeInTheDocument();
+    unmountStuDash();
+
+    const { unmount: unmountStuFees } = render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard/fees",
+          activeRole: "STUDENT",
+          userUid: "stu_uid_1",
+          students: [{ ...sampleStudents[0], studentUid: "stu_uid_1" }],
+          fees: [
+            {
+              id: "fee_stu_1",
+              schoolId: "school_bvm",
+              schoolOwnerId: "owner_1",
+              studentId: "stu_1",
+              studentUid: "stu_uid_1",
+              studentName: "Aarav Deshmukh",
+              className: "Class 8",
+              section: "A",
+              title: "Term 2 Tuition",
+              amountInr: 5000,
+              discountInr: 0,
+              lateFeeInr: 0,
+              paidAmountInr: 0,
+              dueDate: "2026-12-10",
+              status: "PENDING",
+            },
+          ],
+        })}
+      />
+    );
+    expect(screen.getByText(/My Fee Ledger & Official Receipts/i)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Submit Ref/i })).not.toBeInTheDocument();
+    unmountStuFees();
+
+    render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard/notifications",
+          activeRole: "PARENT",
+          userUid: "par_1",
+        })}
+      />
+    );
+    expect(screen.getByText(/Alert Preferences/i)).toBeInTheDocument();
+    expect(screen.getByText(/Campus Notifications/i)).toBeInTheDocument();
   });
 });
