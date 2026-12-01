@@ -728,21 +728,34 @@ export async function updateSchoolVerificationAndPlan(
   const updates: UpdateData<DocumentData> = {
     verificationStatus,
     subscriptionStatus,
+    reviewedByUid: user.uid,
     updatedAt: serverTimestamp(),
   };
+  if (verificationStatus === "APPROVED") updates.approvedAt = Date.now();
+  if (verificationStatus === "REJECTED") updates.rejectedAt = Date.now();
   if (options?.rejectionReason?.trim()) updates.rejectionReason = options.rejectionReason.trim().slice(0, 300);
   if (options?.reviewNotes?.trim()) updates.reviewNotes = options.reviewNotes.trim().slice(0, 500);
   if (options?.infoRequestMessage?.trim()) updates.infoRequestMessage = options.infoRequestMessage.trim().slice(0, 400);
   await updateDoc(doc(db, "schools", school.id), updates);
+  const reasonText = options?.rejectionReason || options?.infoRequestMessage || options?.reviewNotes;
   await logAudit(db, user, {
     schoolId: school.id,
     schoolName: school.schoolName,
     schoolOwnerId: school.ownerId,
     action: options?.actionLabel || `VERIFICATION_${verificationStatus}`,
     details: `${school.verificationStatus} -> ${verificationStatus}, subscription ${subscriptionStatus}`,
-    reason: options?.rejectionReason || options?.infoRequestMessage || options?.reviewNotes,
+    reason: reasonText,
     previousStatus: school.verificationStatus,
     newStatus: verificationStatus,
+  });
+  await upsertTargetedNotification(db, user, school, {
+    dedupKey: `verif_${school.id}_${verificationStatus}`,
+    title: `Institution Verification: ${verificationStatus}`,
+    message: reasonText || `${school.schoolName} verification status is now ${verificationStatus}.`,
+    category: "VERIFICATION",
+    targetRole: "SCHOOL_OWNER",
+    targetUids: [school.ownerId],
+    deepLinkSection: "PROFILE",
   });
 }
 
@@ -1358,6 +1371,9 @@ export async function saveStudentFull(
     canWriteMedical: boolean;
   }
 ): Promise<string> {
+  if (!editingStudent && school.verificationStatus !== "APPROVED") {
+    throw new Error("Institution must be APPROVED by Super Admin before admitting active students.");
+  }
   if (!Phase3Validator.isAdmissionNoUnique(input.admissionNo, existingStudents, editingStudent?.id)) {
     throw new Error(`Admission number ${input.admissionNo.trim()} already exists in this school.`);
   }
@@ -1695,6 +1711,9 @@ export async function saveTeacherFull(
     status: string;
   }
 ) {
+  if (!editing && school.verificationStatus !== "APPROVED") {
+    throw new Error("Institution must be APPROVED by Super Admin before onboarding teachers.");
+  }
   if (!Phase3Validator.isEmployeeCodeUnique(input.employeeCode, teachers, staff, editing?.id)) {
     throw new Error(`Employee ID ${input.employeeCode.trim()} already exists in this school.`);
   }
@@ -1868,6 +1887,9 @@ export async function saveStaffMember(
     status: string;
   }
 ) {
+  if (!editing && school.verificationStatus !== "APPROVED") {
+    throw new Error("Institution must be APPROVED by Super Admin before onboarding staff.");
+  }
   if (!Phase3Validator.isEmployeeCodeUnique(input.employeeCode, teachers, staff, editing?.id)) {
     throw new Error(`Employee ID ${input.employeeCode.trim()} already exists in this school.`);
   }

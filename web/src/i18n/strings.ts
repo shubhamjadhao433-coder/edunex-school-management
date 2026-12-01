@@ -56,6 +56,13 @@ export const STRINGS = {
     alertPrefs: "Alert Preferences",
     unreadAlerts: "Unread",
     moreMenu: "More",
+    registerCollege: "Register College",
+    homework: "Homework",
+    examinations: "Exams & Results",
+    timetable: "Timetable",
+    calendar: "Academic Calendar",
+    messages: "Messages",
+    generatedIdLogin: "ID Activation",
   },
   hi: {
     brand: "एड्यूनेक्सवन (EduNexOne)",
@@ -112,6 +119,13 @@ export const STRINGS = {
     alertPrefs: "अलर्ट प्राथमिकताएँ",
     unreadAlerts: "अपठित",
     moreMenu: "अधिक",
+    registerCollege: "कॉलेज पंजीकरण",
+    homework: "गृहकार्य",
+    examinations: "परीक्षा व परिणाम",
+    timetable: "समय-सारिणी",
+    calendar: "शैक्षणिक कैलेंडर",
+    messages: "संदेश",
+    generatedIdLogin: "ID सक्रियण",
   },
 } as const;
 

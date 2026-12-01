@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.firebase.onGoogleSignInClicked
+import com.example.data.model.InstitutionType
 import com.example.data.model.PendingAuthAction
 import com.example.data.model.SavedSchoolTenant
 import com.example.data.model.TenantAuthValidator
@@ -112,6 +113,12 @@ fun AuthScreen(
     // 0 = Login, 1 = Register
     var authTabIndex by remember { mutableIntStateOf(0) }
 
+    // Sign In sub-mode: 0 = School/College Portal, 1 = Activate / Sign In with Generated ID
+    var signInSubMode by remember { mutableIntStateOf(0) }
+    var claimGeneratedId by remember { mutableStateOf("") }
+    var claimActivationCode by remember { mutableStateOf("") }
+    var claimPortalHint by remember { mutableStateOf("STUDENT") }
+
     // Sign In tab state
     var signInJoinCode by remember(savedTenants) {
         mutableStateOf(savedTenants.firstOrNull()?.joinCode ?: "")
@@ -125,7 +132,7 @@ fun AuthScreen(
         mutableStateOf(savedTenants.firstOrNull()?.credentialId ?: "")
     }
 
-    // Register tab state: 0 = Join School Campus, 1 = Register New School
+    // Register tab state: 0 = Join Campus, 1 = Register School, 2 = Register College
     var registerSubMode by remember { mutableIntStateOf(0) }
     var regFullName by remember { mutableStateOf("") }
     var regJoinCode by remember { mutableStateOf("") }
@@ -163,6 +170,7 @@ fun AuthScreen(
         listOf(
             UserRole.SCHOOL_OWNER,
             UserRole.SCHOOL_ADMIN,
+            UserRole.COLLEGE_ADMIN,
             UserRole.PRINCIPAL,
             UserRole.TEACHER,
             UserRole.ACCOUNTANT,
@@ -174,6 +182,7 @@ fun AuthScreen(
     val registerJoinRoles = remember {
         listOf(
             UserRole.SCHOOL_ADMIN,
+            UserRole.COLLEGE_ADMIN,
             UserRole.PRINCIPAL,
             UserRole.TEACHER,
             UserRole.ACCOUNTANT,
@@ -386,157 +395,276 @@ fun AuthScreen(
                         }
 
                         if (authTabIndex == 0) {
-                            // SIGN IN WITH SCHOOL CREDENTIALS + FIREBASE GOOGLE AUTH
-                            Text(
-                                text = strings.signInToSchoolTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
+                            // SIGN IN MODE SWITCH: CAMPUS PORTAL vs GENERATED ID ACTIVATION
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                SegmentedButton(
+                                    selected = signInSubMode == 0,
+                                    onClick = {
+                                        signInSubMode = 0
+                                        errorMessage = null
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                    modifier = Modifier.testTag("auth_signin_subtab_campus")
+                                ) {
+                                    Text(if (isHindi) "कैंपस लॉगिन" else "Campus Login", maxLines = 1)
+                                }
+                                SegmentedButton(
+                                    selected = signInSubMode == 1,
+                                    onClick = {
+                                        signInSubMode = 1
+                                        errorMessage = null
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                    modifier = Modifier.testTag("auth_signin_subtab_generated_id")
+                                ) {
+                                    Text(if (isHindi) "ID सक्रियण" else "Activate ID", maxLines = 1)
+                                }
+                            }
 
-                            if (savedTenants.isNotEmpty()) {
+                            if (signInSubMode == 1) {
+                                Text(
+                                    text = if (isHindi) "EduNex जनरेटेड ID और सक्रियण कोड से जुड़ें" else "Sign In & Activate with EduNex Generated ID",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (isHindi) {
+                                        "अपने स्कूल/कॉलेज एडमिन द्वारा दिया गया जनरेटेड ID (जैसे EDU-SCH001-STU-0001) और वन-टाइम कोड दर्ज करें।"
+                                    } else {
+                                        "Enter the Generated ID (e.g. EDU-SCH001-STU-0001) and 8-character Activation Code issued by your campus admin, then verify via Google Sign-In."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("STUDENT" to (if (isHindi) "छात्र ID" else "Student ID"), "TEACHER" to (if (isHindi) "शिक्षक ID" else "Teacher ID")).forEach { (portal, label) ->
+                                        FilterChip(
+                                            selected = claimPortalHint == portal,
+                                            onClick = { claimPortalHint = portal },
+                                            label = { Text(label) },
+                                            modifier = Modifier.testTag("auth_claim_portal_$portal")
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = claimGeneratedId,
+                                    onValueChange = { claimGeneratedId = it.uppercase().replace(" ", "") },
+                                    label = { Text(strings.generatedIdLabel) },
+                                    placeholder = {
+                                        Text(
+                                            if (claimPortalHint == "TEACHER") "EDU-INST01-TCH-0001" else "EDU-INST01-STU-0001"
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.Badge, contentDescription = null) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_claim_generated_id")
+                                )
+                                OutlinedTextField(
+                                    value = claimActivationCode,
+                                    onValueChange = { claimActivationCode = it.uppercase().replace(" ", "") },
+                                    label = { Text(strings.activationCodeLabel) },
+                                    placeholder = { Text("8-CHAR INVITE CODE") },
+                                    leadingIcon = { Icon(Icons.Filled.Security, contentDescription = null) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_claim_activation_code")
+                                )
+                                Button(
+                                    onClick = {
+                                        val cleanId = claimGeneratedId.trim().uppercase()
+                                        val cleanCode = claimActivationCode.trim().uppercase()
+                                        if (!cleanId.startsWith("EDU-") || cleanCode.length < 6) {
+                                            errorMessage = if (isHindi) {
+                                                "कृपया मान्य EduNex जनरेटेड ID और सक्रियण कोड दर्ज करें।"
+                                            } else {
+                                                "Please enter a valid EduNex Generated ID (EDU-...) and Activation Code."
+                                            }
+                                        } else {
+                                            launchGoogleAuth(
+                                                PendingAuthAction.ClaimGeneratedAccount(
+                                                    generatedId = cleanId,
+                                                    activationCode = cleanCode
+                                                )
+                                            )
+                                        }
+                                    },
+                                    enabled = !isLoading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("auth_claim_google_button"),
+                                    shape = MaterialTheme.shapes.medium
+                                ) {
+                                    if (isLoading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(22.dp),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(strings.signingIn)
+                                    } else {
+                                        Text(strings.activateWithIdBtn, style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            } else {
+                                // SIGN IN WITH SCHOOL CREDENTIALS + FIREBASE GOOGLE AUTH
+                                Text(
+                                    text = strings.signInToSchoolTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+
+                                if (savedTenants.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = strings.savedSchoolsQuickPick,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            savedTenants.forEach { tenant ->
+                                                val selected = signInJoinCode.equals(tenant.joinCode, ignoreCase = true)
+                                                FilterChip(
+                                                    selected = selected,
+                                                    onClick = {
+                                                        signInJoinCode = tenant.joinCode
+                                                        signInRole = UserRole.fromRaw(tenant.roleName)
+                                                        if (tenant.credentialId.isNotBlank()) {
+                                                            signInCredentialId = tenant.credentialId
+                                                        }
+                                                        errorMessage = null
+                                                    },
+                                                    label = {
+                                                        Text("${tenant.schoolName} (${tenant.joinCode})")
+                                                    },
+                                                    modifier = Modifier.testTag("saved_tenant_chip_${tenant.joinCode}")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = signInJoinCode,
+                                    onValueChange = { signInJoinCode = TenantAuthValidator.normalizeJoinCode(it) },
+                                    label = { Text(strings.schoolJoinCodeLabel) },
+                                    placeholder = { Text("e.g. BVM101") },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Domain, contentDescription = null)
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        capitalization = KeyboardCapitalization.Characters
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_signin_school_code")
+                                )
+
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = strings.savedSchoolsQuickPick,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
+                                        text = strings.campusRoleLabel,
+                                        style = MaterialTheme.typography.labelLarge
                                     )
                                     FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        savedTenants.forEach { tenant ->
-                                            val selected = signInJoinCode.equals(tenant.joinCode, ignoreCase = true)
+                                        signInRoles.forEach { role ->
                                             FilterChip(
-                                                selected = selected,
-                                                onClick = {
-                                                    signInJoinCode = tenant.joinCode
-                                                    signInRole = UserRole.fromRaw(tenant.roleName)
-                                                    if (tenant.credentialId.isNotBlank()) {
-                                                        signInCredentialId = tenant.credentialId
-                                                    }
-                                                    errorMessage = null
-                                                },
-                                                label = {
-                                                    Text("${tenant.schoolName} (${tenant.joinCode})")
-                                                },
-                                                modifier = Modifier.testTag("saved_tenant_chip_${tenant.joinCode}")
+                                                selected = signInRole == role,
+                                                onClick = { signInRole = role },
+                                                label = { Text(role.label(isHindi)) },
+                                                modifier = Modifier.testTag("signin_role_chip_${role.name}")
                                             )
                                         }
                                     }
                                 }
-                            }
 
-                            OutlinedTextField(
-                                value = signInJoinCode,
-                                onValueChange = { signInJoinCode = TenantAuthValidator.normalizeJoinCode(it) },
-                                label = { Text(strings.schoolJoinCodeLabel) },
-                                placeholder = { Text("e.g. BVM101") },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Domain, contentDescription = null)
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(
-                                    capitalization = KeyboardCapitalization.Characters
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_signin_school_code")
-                            )
-
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = strings.campusRoleLabel,
-                                    style = MaterialTheme.typography.labelLarge
+                                OutlinedTextField(
+                                    value = signInCredentialId,
+                                    onValueChange = { signInCredentialId = it },
+                                    label = { Text(strings.campusCredentialIdLabel) },
+                                    placeholder = { Text(strings.campusCredentialHint) },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.Badge, contentDescription = null)
+                                    },
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("auth_signin_credential_id")
                                 )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    signInRoles.forEach { role ->
-                                        FilterChip(
-                                            selected = signInRole == role,
-                                            onClick = { signInRole = role },
-                                            label = { Text(role.label(isHindi)) },
-                                            modifier = Modifier.testTag("signin_role_chip_${role.name}")
+
+                                Button(
+                                    onClick = {
+                                        val validationError = TenantAuthValidator.validateSignInCredentials(
+                                            joinCode = signInJoinCode,
+                                            credentialId = signInCredentialId,
+                                            isHindi = isHindi
                                         )
-                                    }
-                                }
-                            }
-
-                            OutlinedTextField(
-                                value = signInCredentialId,
-                                onValueChange = { signInCredentialId = it },
-                                label = { Text(strings.campusCredentialIdLabel) },
-                                placeholder = { Text(strings.campusCredentialHint) },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Badge, contentDescription = null)
-                                },
-                                singleLine = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("auth_signin_credential_id")
-                            )
-
-                            Button(
-                                onClick = {
-                                    val validationError = TenantAuthValidator.validateSignInCredentials(
-                                        joinCode = signInJoinCode,
-                                        credentialId = signInCredentialId,
-                                        isHindi = isHindi
-                                    )
-                                    if (validationError != null) {
-                                        errorMessage = validationError
-                                    } else {
-                                        launchGoogleAuth(
-                                            PendingAuthAction.SignInToSchool(
-                                                joinCode = TenantAuthValidator.normalizeJoinCode(signInJoinCode),
-                                                role = signInRole,
-                                                credentialId = signInCredentialId.trim()
+                                        if (validationError != null) {
+                                            errorMessage = validationError
+                                        } else {
+                                            launchGoogleAuth(
+                                                PendingAuthAction.SignInToSchool(
+                                                    joinCode = TenantAuthValidator.normalizeJoinCode(signInJoinCode),
+                                                    role = signInRole,
+                                                    credentialId = signInCredentialId.trim()
+                                                )
                                             )
+                                        }
+                                    },
+                                    enabled = !isLoading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(54.dp)
+                                        .testTag("google_signin_button"),
+                                    shape = MaterialTheme.shapes.medium,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary
+                                    )
+                                ) {
+                                    if (isLoading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(22.dp),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text(strings.signingIn)
+                                    } else {
+                                        Text(
+                                            text = strings.continueWithSchoolSignIn,
+                                            style = MaterialTheme.typography.labelLarge
                                         )
                                     }
-                                },
-                                enabled = !isLoading,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(54.dp)
-                                    .testTag("google_signin_button"),
-                                shape = MaterialTheme.shapes.medium,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.primary
-                                )
-                            ) {
-                                if (isLoading) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(22.dp),
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Text(strings.signingIn)
-                                } else {
-                                    Text(
-                                        text = strings.continueWithSchoolSignIn,
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
                                 }
-                            }
 
-                            OutlinedButton(
-                                onClick = {
-                                    launchGoogleAuth(PendingAuthAction.DirectSignIn)
-                                },
-                                enabled = !isLoading,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("direct_google_signin_button"),
-                                shape = MaterialTheme.shapes.medium
-                            ) {
-                                Text(strings.signInBrowseSchools)
+                                OutlinedButton(
+                                    onClick = {
+                                        launchGoogleAuth(PendingAuthAction.DirectSignIn)
+                                    },
+                                    enabled = !isLoading,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("direct_google_signin_button"),
+                                    shape = MaterialTheme.shapes.medium
+                                ) {
+                                    Text(strings.signInBrowseSchools)
+                                }
                             }
                         } else {
-                            // REGISTER TAB: JOIN SCHOOL CAMPUS OR REGISTER NEW SCHOOL
+                            // REGISTER TAB: JOIN CAMPUS, REGISTER SCHOOL, OR REGISTER COLLEGE
                             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                 SegmentedButton(
                                     selected = registerSubMode == 0,
@@ -544,17 +672,10 @@ fun AuthScreen(
                                         registerSubMode = 0
                                         errorMessage = null
                                     },
-                                    shape = SegmentedButtonDefaults.itemShape(0, 2),
-                                    icon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.GroupAdd,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(0, 3),
                                     modifier = Modifier.testTag("auth_reg_subtab_join")
                                 ) {
-                                    Text(strings.registerMemberTitle, maxLines = 1)
+                                    Text(if (isHindi) "कैंपस" else "Join", maxLines = 1)
                                 }
                                 SegmentedButton(
                                     selected = registerSubMode == 1,
@@ -562,17 +683,21 @@ fun AuthScreen(
                                         registerSubMode = 1
                                         errorMessage = null
                                     },
-                                    shape = SegmentedButtonDefaults.itemShape(1, 2),
-                                    icon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.School,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(1, 3),
                                     modifier = Modifier.testTag("auth_reg_subtab_new_school")
                                 ) {
-                                    Text(strings.registerCampusTitle, maxLines = 1)
+                                    Text(if (isHindi) "स्कूल" else "School", maxLines = 1)
+                                }
+                                SegmentedButton(
+                                    selected = registerSubMode == 2,
+                                    onClick = {
+                                        registerSubMode = 2
+                                        errorMessage = null
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(2, 3),
+                                    modifier = Modifier.testTag("auth_reg_subtab_new_college")
+                                ) {
+                                    Text(if (isHindi) "कॉलेज" else "College", maxLines = 1)
                                 }
                             }
 
@@ -726,10 +851,28 @@ fun AuthScreen(
                                     }
                                 }
                             } else {
+                                val targetInstitutionType = if (registerSubMode == 2) InstitutionType.COLLEGE else InstitutionType.SCHOOL
+                                Text(
+                                    text = if (targetInstitutionType == InstitutionType.COLLEGE) {
+                                        strings.registerInstitutionCollegeBtn
+                                    } else {
+                                        strings.registerInstitutionSchoolBtn
+                                    },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
                                 OutlinedTextField(
                                     value = newSchoolName,
                                     onValueChange = { newSchoolName = it },
-                                    label = { Text(strings.schoolName) },
+                                    label = {
+                                        Text(
+                                            if (targetInstitutionType == InstitutionType.COLLEGE) {
+                                                if (isHindi) "कॉलेज / संस्थान का नाम" else "College / Institution Name"
+                                            } else {
+                                                strings.schoolName
+                                            }
+                                        )
+                                    },
                                     leadingIcon = {
                                         Icon(Icons.Filled.School, contentDescription = null)
                                     },
@@ -742,7 +885,15 @@ fun AuthScreen(
                                 OutlinedTextField(
                                     value = newPrincipalName,
                                     onValueChange = { newPrincipalName = it },
-                                    label = { Text(strings.principalName) },
+                                    label = {
+                                        Text(
+                                            if (targetInstitutionType == InstitutionType.COLLEGE) {
+                                                if (isHindi) "प्रधानाचार्य / डीन / अधिकृत एडमिन का नाम" else "Principal / Dean / Authorized Admin Name"
+                                            } else {
+                                                strings.principalName
+                                            }
+                                        )
+                                    },
                                     leadingIcon = {
                                         Icon(Icons.Filled.AccountCircle, contentDescription = null)
                                     },
@@ -756,15 +907,16 @@ fun AuthScreen(
                                     onClick = {
                                         if (newSchoolName.trim().length < 2 || newPrincipalName.trim().length < 2) {
                                             errorMessage = if (isHindi) {
-                                                "कृपया स्कूल का नाम और प्रधानाचार्य का नाम दर्ज करें।"
+                                                "कृपया संस्थान का नाम और प्रधानाचार्य/अधिकृत एडमिन का नाम दर्ज करें।"
                                             } else {
-                                                "Please enter the School Name and Principal Full Name."
+                                                "Please enter the Institution Name and Principal / Authorized Admin Name."
                                             }
                                         } else {
                                             launchGoogleAuth(
                                                 PendingAuthAction.StartNewSchoolRegistration(
                                                     schoolName = newSchoolName.trim(),
-                                                    principalName = newPrincipalName.trim()
+                                                    principalName = newPrincipalName.trim(),
+                                                    institutionType = targetInstitutionType
                                                 )
                                             )
                                         }
@@ -786,7 +938,11 @@ fun AuthScreen(
                                         Text(strings.signingIn)
                                     } else {
                                         Text(
-                                            text = strings.startNewSchoolWithGoogle,
+                                            text = if (targetInstitutionType == InstitutionType.COLLEGE) {
+                                                "${strings.registerInstitutionCollegeBtn} • Google"
+                                            } else {
+                                                "${strings.registerInstitutionSchoolBtn} • Google"
+                                            },
                                             style = MaterialTheme.typography.labelLarge
                                         )
                                     }

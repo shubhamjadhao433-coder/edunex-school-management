@@ -384,6 +384,11 @@ class Phase3Repository(
         var path = "schools/${school.id}/students"
         return try {
             val uid = requireUserId()
+            if (editingStudent == null) {
+                require(school.verificationStatus == com.example.data.model.VerificationStatus.APPROVED.name) {
+                    "Institution must be APPROVED by Super Admin before admitting students."
+                }
+            }
             val primaryParentDisplay = fatherName.trim().ifEmpty { guardianName?.trim().orEmpty() }
                 .ifEmpty { motherName.trim() }
             val err = Phase3Validator.validateStudentInput(
@@ -864,6 +869,11 @@ class Phase3Repository(
         var path = "schools/${school.id}/teachers"
         return try {
             val uid = requireUserId()
+            if (editingTeacher == null) {
+                require(school.verificationStatus == com.example.data.model.VerificationStatus.APPROVED.name) {
+                    "Institution must be APPROVED by Super Admin before adding teachers."
+                }
+            }
             require(fullName.trim().length in 2..80) { "Teacher full name must be 2 to 80 characters" }
             require(employeeCode.trim().isNotEmpty()) { "Employee ID is required" }
             require(
@@ -1102,6 +1112,11 @@ class Phase3Repository(
         var path = "schools/${school.id}/staff"
         return try {
             val uid = requireUserId()
+            if (editingStaff == null) {
+                require(school.verificationStatus == com.example.data.model.VerificationStatus.APPROVED.name) {
+                    "Institution must be APPROVED by Super Admin before adding staff."
+                }
+            }
             require(fullName.trim().length in 2..80) { "Staff full name must be 2 to 80 characters" }
             require(employeeCode.trim().isNotEmpty()) { "Employee ID is required" }
             require(

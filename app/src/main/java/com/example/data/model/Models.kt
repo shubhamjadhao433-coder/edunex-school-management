@@ -30,6 +30,12 @@ enum class UserRole(
         "Students, teachers, attendance, fees & daily ops",
         "छात्र, शिक्षक, उपस्थिति, फीस और दैनिक कार्य"
     ),
+    COLLEGE_ADMIN(
+        "College Admin",
+        "कॉलेज एडमिन",
+        "Departments, courses, semesters, faculty & campus ops",
+        "विभाग, पाठ्यक्रम, सेमेस्टर, संकाय और कैंपस संचालन"
+    ),
     PRINCIPAL(
         "Principal",
         "प्रधानाचार्य",
@@ -67,6 +73,18 @@ enum class UserRole(
     companion object {
         fun fromRaw(raw: String?): UserRole =
             entries.firstOrNull { it.name == raw } ?: SCHOOL_OWNER
+    }
+}
+
+enum class InstitutionType(val titleEn: String, val titleHi: String) {
+    SCHOOL("School", "स्कूल"),
+    COLLEGE("College", "कॉलेज");
+
+    fun label(isHindi: Boolean): String = if (isHindi) titleHi else titleEn
+
+    companion object {
+        fun fromRaw(raw: String?): InstitutionType =
+            entries.firstOrNull { it.name == raw?.uppercase() } ?: SCHOOL
     }
 }
 
@@ -149,7 +167,7 @@ enum class FeeStatus {
 }
 
 enum class NotificationCategory {
-    ANNOUNCEMENT, FEE_ALERT, ATTENDANCE, VERIFICATION;
+    ANNOUNCEMENT, FEE_ALERT, ATTENDANCE, VERIFICATION, HOMEWORK, EXAM, RESULT, ACCOUNT_ACTIVATION, MESSAGE;
 
     companion object {
         fun fromRaw(raw: String?): NotificationCategory =
@@ -195,9 +213,11 @@ enum class SchoolNavSection(
     CLASSES("Classes & Academics", "कक्षाएँ व अकादमिक", true),
     ATTENDANCE("Attendance", "उपस्थिति", true),
     FEES("Fees", "फीस", true),
-    EXAMINATIONS("Examinations", "परीक्षाएँ", false),
-    HOMEWORK("Homework", "गृहकार्य", false),
-    TIMETABLE("Timetable", "समय-सारिणी", false),
+    EXAMINATIONS("Examinations", "परीक्षाएँ", true),
+    HOMEWORK("Homework", "गृहकार्य", true),
+    TIMETABLE("Timetable", "समय-सारिणी", true),
+    CALENDAR("Calendar", "कैलेंडर", true),
+    MESSAGES("Messages", "संदेश", true),
     TRANSPORT("Transport", "परिवहन", false),
     LIBRARY("Library", "पुस्तकालय", false),
     SALARY("Salary", "वेतन", false),
@@ -268,9 +288,16 @@ data class School(
     val ownerEmail: String = "",
     val schoolName: String = "",
     val schoolLogoName: String? = null,
+    val institutionType: String = "SCHOOL",
+    val institutionCode: String = "",
+    val studentSeq: Long = 0L,
+    val teacherSeq: Long = 0L,
     val schoolType: String = "K-12",
     val registrationNumber: String = "",
     val affiliationBoard: String = "CBSE",
+    val recognitionDetails: String = "",
+    val authorizedAdminName: String = "",
+    val website: String = "",
     val studentStrength: Long = 100L,
     val address: String = "",
     val district: String = "",
@@ -292,6 +319,9 @@ data class School(
     val rejectionReason: String? = null,
     val reviewNotes: String? = null,
     val infoRequestMessage: String? = null,
+    val reviewedByUid: String? = null,
+    val approvedAt: Long? = null,
+    val rejectedAt: Long? = null,
     val academicYear: String = "2026-27",
     val workingDays: String = "Mon-Sat",
     val timeZone: String = "Asia/Kolkata",
@@ -326,6 +356,12 @@ data class Student(
     val schoolOwnerId: String = "",
     val accessibleUids: List<String> = emptyList(),
     val admissionNo: String = "",
+    val generatedId: String = "",
+    val activationStatus: String = "UNCLAIMED",
+    val courseId: String = "",
+    val courseName: String = "",
+    val departmentName: String = "",
+    val semesterName: String = "",
     val fullName: String = "",
     val className: String = "",
     val section: String = "A",
@@ -372,6 +408,8 @@ data class Teacher(
     val schoolOwnerId: String = "",
     val accessibleUids: List<String> = emptyList(),
     val employeeCode: String = "",
+    val generatedId: String = "",
+    val activationStatus: String = "UNCLAIMED",
     val fullName: String = "",
     val subject: String = "",
     val assignedClasses: String = "",
@@ -647,13 +685,15 @@ object Phase2Analytics {
         stateFilter: String = "ALL",
         districtFilter: String = "ALL",
         verificationFilter: String = "ALL",
-        subscriptionFilter: String = "ALL"
+        subscriptionFilter: String = "ALL",
+        institutionTypeFilter: String = "ALL"
     ): List<School> {
         val cleanQuery = query.trim()
         return schools.filter { school ->
             val matchesQuery = cleanQuery.isBlank() ||
                 school.schoolName.contains(cleanQuery, ignoreCase = true) ||
                 school.registrationNumber.contains(cleanQuery, ignoreCase = true) ||
+                school.institutionCode.contains(cleanQuery, ignoreCase = true) ||
                 school.district.contains(cleanQuery, ignoreCase = true) ||
                 school.state.contains(cleanQuery, ignoreCase = true) ||
                 school.principalName.contains(cleanQuery, ignoreCase = true)
@@ -661,7 +701,8 @@ object Phase2Analytics {
             val matchesDistrict = districtFilter == "ALL" || school.district.equals(districtFilter, ignoreCase = true)
             val matchesVerification = verificationFilter == "ALL" || school.verificationStatus == verificationFilter
             val matchesSubscription = subscriptionFilter == "ALL" || school.subscriptionStatus == subscriptionFilter
-            matchesQuery && matchesState && matchesDistrict && matchesVerification && matchesSubscription
+            val matchesType = institutionTypeFilter == "ALL" || school.institutionType.equals(institutionTypeFilter, ignoreCase = true)
+            matchesQuery && matchesState && matchesDistrict && matchesVerification && matchesSubscription && matchesType
         }
     }
 
@@ -711,7 +752,13 @@ sealed interface PendingAuthAction {
     ) : PendingAuthAction
     data class StartNewSchoolRegistration(
         val schoolName: String,
-        val principalName: String
+        val principalName: String,
+        val institutionType: InstitutionType = InstitutionType.SCHOOL
+    ) : PendingAuthAction
+    data class ClaimGeneratedAccount(
+        val generatedId: String,
+        val activationCode: String,
+        val expectedRole: UserRole? = null
     ) : PendingAuthAction
 }
 

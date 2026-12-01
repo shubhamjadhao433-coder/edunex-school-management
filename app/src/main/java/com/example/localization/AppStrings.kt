@@ -207,7 +207,22 @@ data class AppStrings(
     val digitalIdCardTitle: String,
     val notificationsPrefsTitle: String,
     val markAllReadBtn: String,
-    val unreadAlertsLabel: String
+    val unreadAlertsLabel: String,
+    val registerInstitutionSchoolBtn: String,
+    val registerInstitutionCollegeBtn: String,
+    val institutionTypeLabel: String,
+    val generatedIdLabel: String,
+    val activationCodeLabel: String,
+    val activateWithIdBtn: String,
+    val homeworkTabLabel: String,
+    val examsResultsTabLabel: String,
+    val timetableTabLabel: String,
+    val calendarTabLabel: String,
+    val messagesTabLabel: String,
+    val departmentsTabLabel: String,
+    val coursesTabLabel: String,
+    val semestersTabLabel: String,
+    val approvalGateBanner: String
 )
 
 val EnglishStrings = AppStrings(
@@ -405,7 +420,22 @@ val EnglishStrings = AppStrings(
     digitalIdCardTitle = "Digital Student ID Card",
     notificationsPrefsTitle = "Notification Preferences",
     markAllReadBtn = "Mark All Read",
-    unreadAlertsLabel = "Unread"
+    unreadAlertsLabel = "Unread",
+    registerInstitutionSchoolBtn = "Register School",
+    registerInstitutionCollegeBtn = "Register College",
+    institutionTypeLabel = "Institution Type",
+    generatedIdLabel = "EduNex Generated ID",
+    activationCodeLabel = "One-Time Activation Code",
+    activateWithIdBtn = "Verify with Google & Activate ID",
+    homeworkTabLabel = "Homework",
+    examsResultsTabLabel = "Exams & Results",
+    timetableTabLabel = "Timetable",
+    calendarTabLabel = "Calendar",
+    messagesTabLabel = "Messages",
+    departmentsTabLabel = "Departments",
+    coursesTabLabel = "Courses",
+    semestersTabLabel = "Semesters",
+    approvalGateBanner = "Pending Super Admin Verification: Student/faculty onboarding and credential generation unlock after approval."
 )
 
 val HindiStrings = AppStrings(
@@ -603,7 +633,22 @@ val HindiStrings = AppStrings(
     digitalIdCardTitle = "डिजिटल छात्र पहचान पत्र",
     notificationsPrefsTitle = "सूचना प्राथमिकताएँ",
     markAllReadBtn = "सभी पढ़ा हुआ चिह्नित करें",
-    unreadAlertsLabel = "अपठित"
+    unreadAlertsLabel = "अपठित",
+    registerInstitutionSchoolBtn = "स्कूल पंजीकृत करें",
+    registerInstitutionCollegeBtn = "कॉलेज पंजीकृत करें",
+    institutionTypeLabel = "संस्थान प्रकार",
+    generatedIdLabel = "EduNex जनरेटेड आईडी",
+    activationCodeLabel = "वन-टाइम एक्टिवेशन कोड",
+    activateWithIdBtn = "Google सत्यापित कर ID सक्रिय करें",
+    homeworkTabLabel = "गृहकार्य",
+    examsResultsTabLabel = "परीक्षा व परिणाम",
+    timetableTabLabel = "समय-सारिणी",
+    calendarTabLabel = "कैलेंडर",
+    messagesTabLabel = "संदेश",
+    departmentsTabLabel = "विभाग",
+    coursesTabLabel = "पाठ्यक्रम",
+    semestersTabLabel = "सेमेस्टर",
+    approvalGateBanner = "सुपर एडमिन स्वीकृति लंबित: स्वीकृति के बाद ही छात्र/शिक्षक प्रवेश और ID निर्माण सक्रिय होगा।"
 )
 
 val LocalAppStrings = compositionLocalOf { EnglishStrings }

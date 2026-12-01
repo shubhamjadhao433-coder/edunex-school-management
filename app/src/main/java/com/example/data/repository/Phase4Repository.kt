@@ -65,7 +65,7 @@ class Phase4Repository(
         val query = when (role) {
             UserRole.PARENT -> col.whereArrayContains("parentUids", uid)
             UserRole.STUDENT -> col.whereEqualTo("studentUid", uid)
-            UserRole.SUPER_ADMIN, UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER -> col
+            UserRole.SUPER_ADMIN, UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER -> col
             else -> col.whereArrayContains("accessibleUids", uid)
         }
         emitAll(
@@ -82,7 +82,7 @@ class Phase4Repository(
         require(schoolId.isNotBlank() && uid.isNotBlank())
         val col = db.collection("schools").document(schoolId).collection("teacher_attendance")
         val query = when (role) {
-            UserRole.SUPER_ADMIN, UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL -> col
+            UserRole.SUPER_ADMIN, UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.PRINCIPAL -> col
             UserRole.TEACHER -> col.whereEqualTo("teacherUid", uid)
             else -> {
                 emitAll(flowOf(emptyList()))
@@ -116,7 +116,7 @@ class Phase4Repository(
         require(schoolId.isNotBlank() && uid.isNotBlank())
         val col = db.collection("schools").document(schoolId).collection("fees")
         val query = when (role) {
-            UserRole.SUPER_ADMIN, UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.ACCOUNTANT -> col
+            UserRole.SUPER_ADMIN, UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.PRINCIPAL, UserRole.ACCOUNTANT -> col
             UserRole.PARENT -> col.whereArrayContains("parentUids", uid)
             UserRole.STUDENT -> col.whereEqualTo("studentUid", uid)
             else -> {
@@ -138,7 +138,7 @@ class Phase4Repository(
         require(schoolId.isNotBlank() && uid.isNotBlank())
         val col = db.collection("schools").document(schoolId).collection("fee_payments")
         val query = when (role) {
-            UserRole.SUPER_ADMIN, UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.ACCOUNTANT -> col
+            UserRole.SUPER_ADMIN, UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.PRINCIPAL, UserRole.ACCOUNTANT -> col
             UserRole.PARENT -> col.whereArrayContains("parentUids", uid)
             UserRole.STUDENT -> col.whereEqualTo("studentUid", uid)
             else -> {

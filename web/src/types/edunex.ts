@@ -2,12 +2,14 @@ export type UserRole =
   | "SUPER_ADMIN"
   | "SCHOOL_OWNER"
   | "SCHOOL_ADMIN"
+  | "COLLEGE_ADMIN"
   | "PRINCIPAL"
   | "TEACHER"
   | "ACCOUNTANT"
   | "PARENT"
   | "STUDENT";
 
+export type InstitutionType = "SCHOOL" | "COLLEGE";
 export type BillingCycle = "MONTHLY" | "ANNUAL";
 export type VerificationStatus =
   | "PENDING"
@@ -31,7 +33,16 @@ export type FeeCategory =
   | "OTHER";
 export type FeeFrequency = "ONE_TIME" | "MONTHLY" | "QUARTERLY" | "TERM" | "ANNUAL";
 export type PaymentMethodType = "CASH" | "BANK_TRANSFER" | "UPI" | "CHEQUE" | "OTHER";
-export type NotificationCategory = "ANNOUNCEMENT" | "FEE_ALERT" | "ATTENDANCE" | "VERIFICATION";
+export type NotificationCategory =
+  | "ANNOUNCEMENT"
+  | "FEE_ALERT"
+  | "ATTENDANCE"
+  | "VERIFICATION"
+  | "HOMEWORK"
+  | "EXAM"
+  | "RESULT"
+  | "ACCOUNT_ACTIVATION"
+  | "MESSAGE";
 export type TicketStatus = "OPEN" | "IN_PROGRESS" | "WAITING_FOR_RESPONSE" | "RESOLVED" | "CLOSED";
 export type StaffCategory =
   | "ACCOUNTANT"
@@ -47,6 +58,7 @@ export const USER_ROLES: { value: UserRole; labelEn: string; labelHi: string }[]
   { value: "SUPER_ADMIN", labelEn: "Super Admin", labelHi: "सुपर एडमिन" },
   { value: "SCHOOL_OWNER", labelEn: "School Owner", labelHi: "स्कूल मालिक" },
   { value: "SCHOOL_ADMIN", labelEn: "School Admin", labelHi: "स्कूल एडमिन" },
+  { value: "COLLEGE_ADMIN", labelEn: "College Admin", labelHi: "कॉलेज एडमिन" },
   { value: "PRINCIPAL", labelEn: "Principal", labelHi: "प्रधानाचार्य" },
   { value: "TEACHER", labelEn: "Teacher", labelHi: "शिक्षक" },
   { value: "ACCOUNTANT", labelEn: "Accountant", labelHi: "लेखाकार" },
@@ -113,9 +125,16 @@ export interface School {
   ownerEmail: string;
   schoolName: string;
   schoolLogoName?: string | null;
+  institutionType?: InstitutionType;
+  institutionCode?: string;
+  studentSeq?: number;
+  teacherSeq?: number;
   schoolType: string;
   registrationNumber: string;
   affiliationBoard: string;
+  recognitionDetails?: string;
+  authorizedAdminName?: string;
+  website?: string;
   studentStrength: number;
   address: string;
   district: string;
@@ -137,6 +156,9 @@ export interface School {
   rejectionReason?: string | null;
   reviewNotes?: string | null;
   infoRequestMessage?: string | null;
+  reviewedByUid?: string | null;
+  approvedAt?: number | null;
+  rejectedAt?: number | null;
   academicYear: string;
   workingDays: string;
   timeZone: string;
@@ -165,6 +187,12 @@ export interface Student {
   schoolOwnerId: string;
   accessibleUids: string[];
   admissionNo: string;
+  generatedId?: string;
+  activationStatus?: string;
+  courseId?: string;
+  courseName?: string;
+  departmentName?: string;
+  semesterName?: string;
   fullName: string;
   className: string;
   section: string;
@@ -207,6 +235,8 @@ export interface Teacher {
   schoolOwnerId: string;
   accessibleUids: string[];
   employeeCode: string;
+  generatedId?: string;
+  activationStatus?: string;
   fullName: string;
   subject: string;
   assignedClasses: string;
@@ -578,6 +608,7 @@ const ADMIN_ROLES: Set<UserRole> = new Set([
   "SUPER_ADMIN",
   "SCHOOL_OWNER",
   "SCHOOL_ADMIN",
+  "COLLEGE_ADMIN",
   "PRINCIPAL",
 ]);
 
@@ -844,6 +875,7 @@ const P4_LEADERSHIP: Set<UserRole> = new Set([
   "SUPER_ADMIN",
   "SCHOOL_OWNER",
   "SCHOOL_ADMIN",
+  "COLLEGE_ADMIN",
   "PRINCIPAL",
 ]);
 
@@ -851,6 +883,7 @@ const P4_FINANCE: Set<UserRole> = new Set([
   "SUPER_ADMIN",
   "SCHOOL_OWNER",
   "SCHOOL_ADMIN",
+  "COLLEGE_ADMIN",
   "PRINCIPAL",
   "ACCOUNTANT",
 ]);
@@ -1111,3 +1144,265 @@ export const Phase4Analytics = {
     return [header, ...lines].join("\n");
   },
 };
+
+// ==================== PHASE 4B MODELS & VALIDATORS ====================
+
+export interface AccountInviteRecord {
+  id: string;
+  generatedId: string;
+  schoolId: string;
+  schoolOwnerId: string;
+  role: "STUDENT" | "TEACHER";
+  entityId: string;
+  fullName: string;
+  activationCode: string;
+  activationStatus: "INVITED" | "ACTIVE" | "DEACTIVATED";
+  claimedUid?: string | null;
+}
+
+export interface DepartmentItem {
+  id: string;
+  schoolId: string;
+  schoolOwnerId: string;
+  name: string;
+  code: string;
+  hodName: string;
+}
+
+export interface CourseProgram {
+  id: string;
+  schoolId: string;
+  schoolOwnerId: string;
+  departmentId: string;
+  departmentName: string;
+  name: string;
+  code: string;
+  durationSemesters: number;
+}
+
+export interface SemesterTerm {
+  id: string;
+  schoolId: string;
+  schoolOwnerId: string;
+  courseId: string;
+  courseName: string;
+  name: string;
+  semesterNumber: number;
+  academicYear: string;
+}
+
+export interface HomeworkAssignment {
+  id: string;
+  schoolId: string;
+  schoolOwnerId: string;
+  accessibleUids: string[];
+  title: string;
+  description: string;
+  className: string;
+  section: string;
+  subject: string;
+  dueDate: string;
+  teacherUid: string;
+  teacherName: string;
+  maxMarks: number;
+}
+
+export interface AssignmentSubmission {
+  id: string;
+  schoolId: string;
+  schoolOwnerId: string;
+  accessibleUids: string[];
+  assignmentId: string;
+  studentId: string;
+  studentUid: string;
+  studentName: string;
+  submissionNote: string;
+  attachmentName?: string | null;
+  status: "SUBMITTED" | "GRADED";
+  marksObtained?: number | null;
+  teacherFeedback?: string | null;
+}
+
+export interface ExamSchedule {
+  id: string;
+  schoolId: string;
+  schoolOwnerId: string;
+  accessibleUids: string[];
+  examName: string;
+  className: string;
+  section: string;
+  subject: string;
+  examDate: string;
+  startTime: string;
+  endTime: string;
+  room: string;
+  maxMarks: number;
+  passingMarks: number;
+}
+
+export interface ExamResult {
+  id: string;
+  schoolId: string;
+  schoolOwnerId: string;
+  accessibleUids: string[];
+  examId: string;
+  examName: string;
+  studentId: string;
+  studentName: string;
+  studentUid?: string | null;
+  parentUids: string[];
+  className: string;
+  subject: string;
+  marksObtained: number;
+  maxMarks: number;
+  percentage: number;
+  grade: string;
+  remarks: string;
+}
+
+export interface TimetableEntry {
+  id: string;
+  schoolId: string;
+  schoolOwnerId: string;
+  accessibleUids: string[];
+  dayOfWeek: string;
+  periodLabel: string;
+  startTime: string;
+  endTime: string;
+  className: string;
+  section: string;
+  subject: string;
+  teacherName: string;
+  room: string;
+}
+
+export interface AcademicCalendarEvent {
+  id: string;
+  schoolId: string;
+  schoolOwnerId: string;
+  accessibleUids: string[];
+  title: string;
+  eventDate: string;
+  category: "HOLIDAY" | "EXAM" | "EVENT" | "MEETING";
+  description: string;
+}
+
+export interface TeacherMessage {
+  id: string;
+  schoolId: string;
+  schoolOwnerId: string;
+  participantUids: string[];
+  senderUid: string;
+  senderName: string;
+  senderRole: string;
+  recipientUid: string;
+  recipientName: string;
+  studentId?: string | null;
+  studentName?: string | null;
+  body: string;
+  readByUids: string[];
+  createdAt?: TimestampLike | null;
+}
+
+const CLAIM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export const Phase4bHelpers = {
+  normalizeGeneratedId: (raw: string) => raw.trim().toUpperCase().replace(/\s+/g, ""),
+  normalizeActivationCode: (raw: string) => raw.trim().toUpperCase().replace(/\s+/g, ""),
+
+  sha256Hex: async (input: string): Promise<string> => {
+    const encoder = new TextEncoder();
+    const data = encoder.encode(input);
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  },
+
+  buildClaimHash: async (generatedId: string, activationCode: string): Promise<string> => {
+    const idClean = Phase4bHelpers.normalizeGeneratedId(generatedId);
+    const codeClean = Phase4bHelpers.normalizeActivationCode(activationCode);
+    return Phase4bHelpers.sha256Hex(`${idClean}:${codeClean}`);
+  },
+
+  generateInstitutionCode: (institutionType: InstitutionType, seedName: string): string => {
+    const prefix = institutionType === "COLLEGE" ? "COL" : "SCH";
+    const alpha = seedName.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 3).padEnd(3, "X");
+    const digits = Math.floor(100 + Math.random() * 900);
+    return `${prefix}${alpha}${digits}`;
+  },
+
+  formatMemberGeneratedId: (institutionCode: string, kind: "STU" | "TCH", seq: number): string => {
+    const cleanInst = institutionCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, "") || "CAMPUS";
+    const padded = String(Math.max(1, seq)).padStart(4, "0");
+    return `EDU-${cleanInst}-${kind}-${padded}`;
+  },
+
+  generateOneTimeClaimCode: (length = 8): string => {
+    let out = "";
+    const bytes = new Uint8Array(length);
+    if (globalThis.crypto?.getRandomValues) {
+      globalThis.crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0; i < length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    for (let i = 0; i < length; i++) {
+      out += CLAIM_CODE_ALPHABET[bytes[i] % CLAIM_CODE_ALPHABET.length];
+    }
+    return out;
+  },
+
+  normalizeRegLockKey: (prefix: string, raw: string): string => {
+    const clean = raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80);
+    return `${prefix}_${clean}`;
+  },
+
+  computeResultGrade: (obtained: number, max: number): { percentage: number; grade: string } => {
+    if (max <= 0) return { percentage: 0, grade: "N/A" };
+    const clamped = Math.min(Math.max(0, obtained), max);
+    const pct = Math.round(((clamped * 100) / max) * 10) / 10;
+    const grade =
+      pct >= 90 ? "A+" : pct >= 80 ? "A" : pct >= 70 ? "B+" : pct >= 60 ? "B" : pct >= 50 ? "C" : pct >= 35 ? "D" : "F";
+    return { percentage: pct, grade };
+  },
+
+  buildGeneratedIdsCsv: (students: Student[], teachers: Teacher[], invites: AccountInviteRecord[]): string => {
+    const invMap = new Map(invites.map((i) => [i.generatedId, i]));
+    const header = "Type,Name,GeneratedId,ClassOrDepartment,ActivationStatus,InviteCode";
+    const rows: string[] = [];
+    for (const s of students) {
+      if (!s.generatedId) continue;
+      const inv = invMap.get(s.generatedId);
+      rows.push(
+        [
+          "STUDENT",
+          s.fullName,
+          s.generatedId,
+          `${s.className}-${s.section}`,
+          s.activationStatus || "UNCLAIMED",
+          s.activationStatus === "INVITED" ? inv?.activationCode || "" : "CLAIMED",
+        ]
+          .map((c) => `"${String(c).replaceAll('"', '""')}"`)
+          .join(",")
+      );
+    }
+    for (const t of teachers) {
+      if (!t.generatedId) continue;
+      const inv = invMap.get(t.generatedId);
+      rows.push(
+        [
+          "TEACHER",
+          t.fullName,
+          t.generatedId,
+          t.department,
+          t.activationStatus || "UNCLAIMED",
+          t.activationStatus === "INVITED" ? inv?.activationCode || "" : "CLAIMED",
+        ]
+          .map((c) => `"${String(c).replaceAll('"', '""')}"`)
+          .join(",")
+      );
+    }
+    return [header, ...rows].join("\n");
+  },
+};
+

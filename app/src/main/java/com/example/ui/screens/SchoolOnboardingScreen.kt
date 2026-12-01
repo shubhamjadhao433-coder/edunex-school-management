@@ -64,6 +64,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.BillingCycle
+import com.example.data.model.InstitutionType
 import com.example.data.model.SubscriptionPlanConfig
 import com.example.data.model.UserRole
 import com.example.localization.LocalAppStrings
@@ -78,6 +79,7 @@ fun SchoolOnboardingScreen(
     defaultEmail: String,
     subscriptionPlans: List<SubscriptionPlanConfig>,
     onRegisterSchool: (
+        institutionType: InstitutionType,
         schoolName: String,
         schoolLogoName: String?,
         schoolType: String,
@@ -90,8 +92,11 @@ fun SchoolOnboardingScreen(
         state: String,
         pinCode: String,
         principalName: String,
+        authorizedAdminName: String,
         contactPhone: String,
         contactEmail: String,
+        website: String,
+        recognitionDetails: String,
         verificationDocName: String,
         dpdpConsentAccepted: Boolean,
         selectedPlan: SubscriptionPlanConfig?,
@@ -101,16 +106,22 @@ fun SchoolOnboardingScreen(
     onOpenSuperAdmin: (() -> Unit)? = null,
     initialModeIndex: Int = 0,
     prefillSchoolName: String = "",
-    prefillPrincipalName: String = ""
+    prefillPrincipalName: String = "",
+    prefillInstitutionType: InstitutionType = InstitutionType.SCHOOL
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
 
     var modeIndex by remember { mutableStateOf(initialModeIndex) } // 0 = Register, 1 = Join
+    var institutionType by remember { mutableStateOf(prefillInstitutionType) }
     var schoolName by remember { mutableStateOf(prefillSchoolName) }
-    var schoolType by remember { mutableStateOf("K-12") }
+    var schoolType by remember {
+        mutableStateOf(if (prefillInstitutionType == InstitutionType.COLLEGE) "Degree College" else "K-12")
+    }
     var regNo by remember { mutableStateOf("") }
-    var board by remember { mutableStateOf("CBSE") }
+    var board by remember {
+        mutableStateOf(if (prefillInstitutionType == InstitutionType.COLLEGE) "UGC" else "CBSE")
+    }
     var strengthText by remember { mutableStateOf("450") }
     var address by remember { mutableStateOf("") }
     var district by remember { mutableStateOf("") }
@@ -118,8 +129,11 @@ fun SchoolOnboardingScreen(
     var state by remember { mutableStateOf("") }
     var pinCode by remember { mutableStateOf("") }
     var principalName by remember { mutableStateOf(prefillPrincipalName) }
+    var authorizedAdminName by remember { mutableStateOf(prefillPrincipalName) }
     var contactPhone by remember { mutableStateOf("") }
     var contactEmail by remember { mutableStateOf(defaultEmail) }
+    var website by remember { mutableStateOf("") }
+    var recognitionDetails by remember { mutableStateOf("") }
     var billingCycle by remember { mutableStateOf(BillingCycle.MONTHLY) }
     var selectedPlanId by remember { mutableStateOf<String?>(null) }
     var dpdpConsent by remember { mutableStateOf(false) }
@@ -133,13 +147,19 @@ fun SchoolOnboardingScreen(
     var joinCode by remember { mutableStateOf("") }
     var joinRole by remember { mutableStateOf(UserRole.TEACHER) }
 
-    LaunchedEffect(initialModeIndex, prefillSchoolName, prefillPrincipalName) {
+    LaunchedEffect(initialModeIndex, prefillSchoolName, prefillPrincipalName, prefillInstitutionType) {
         modeIndex = initialModeIndex
+        institutionType = prefillInstitutionType
+        if (prefillInstitutionType == InstitutionType.COLLEGE) {
+            if (schoolType == "K-12") schoolType = "Degree College"
+            if (board == "CBSE") board = "UGC"
+        }
         if (prefillSchoolName.isNotBlank() && schoolName.isBlank()) {
             schoolName = prefillSchoolName
         }
         if (prefillPrincipalName.isNotBlank() && principalName.isBlank()) {
             principalName = prefillPrincipalName
+            if (authorizedAdminName.isBlank()) authorizedAdminName = prefillPrincipalName
         }
     }
 
@@ -310,10 +330,57 @@ fun SchoolOnboardingScreen(
                             }
                         }
 
+                        Text(
+                            text = if (isHindi) "संस्थान का प्रकार" else "Institution Category",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = institutionType == InstitutionType.SCHOOL,
+                                onClick = {
+                                    institutionType = InstitutionType.SCHOOL
+                                    if (schoolType !in listOf("K-12", "Primary", "Secondary", "Senior Secondary", "Pre-School")) {
+                                        schoolType = "K-12"
+                                    }
+                                    if (board !in listOf("CBSE", "ICSE", "State Board", "IB", "NIOS")) {
+                                        board = "CBSE"
+                                    }
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(0, 2),
+                                modifier = Modifier.testTag("onboarding_type_school")
+                            ) {
+                                Text(strings.registerInstitutionSchoolBtn)
+                            }
+                            SegmentedButton(
+                                selected = institutionType == InstitutionType.COLLEGE,
+                                onClick = {
+                                    institutionType = InstitutionType.COLLEGE
+                                    if (schoolType !in listOf("Degree College", "Engineering", "Medical", "Polytechnic", "University Campus")) {
+                                        schoolType = "Degree College"
+                                    }
+                                    if (board !in listOf("UGC", "AICTE", "NAAC Accredited", "State University", "Autonomous")) {
+                                        board = "UGC"
+                                    }
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(1, 2),
+                                modifier = Modifier.testTag("onboarding_type_college")
+                            ) {
+                                Text(strings.registerInstitutionCollegeBtn)
+                            }
+                        }
+
                         OutlinedTextField(
                             value = schoolName,
                             onValueChange = { schoolName = it },
-                            label = { Text(strings.schoolName) },
+                            label = {
+                                Text(
+                                    if (institutionType == InstitutionType.COLLEGE) {
+                                        if (isHindi) "कॉलेज / विश्वविद्यालय का नाम" else "College / Institution Name"
+                                    } else {
+                                        strings.schoolName
+                                    }
+                                )
+                            },
                             singleLine = true,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -321,11 +388,16 @@ fun SchoolOnboardingScreen(
                         )
 
                         Text(text = strings.schoolTypeLabel, style = MaterialTheme.typography.labelLarge)
+                        val typeOptions = if (institutionType == InstitutionType.COLLEGE) {
+                            listOf("Degree College", "Engineering", "Medical", "Polytechnic", "University Campus")
+                        } else {
+                            listOf("K-12", "Primary", "Secondary", "Senior Secondary", "Pre-School")
+                        }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf("K-12", "Primary", "Secondary", "Senior Secondary", "Pre-School").forEach { option ->
+                            typeOptions.forEach { option ->
                                 FilterChip(
                                     selected = schoolType == option,
                                     onClick = { schoolType = option },
@@ -357,12 +429,24 @@ fun SchoolOnboardingScreen(
                             )
                         }
 
-                        Text(text = strings.affiliationBoard, style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = if (institutionType == InstitutionType.COLLEGE) {
+                                if (isHindi) "संबद्धता / विश्वविद्यालय / मान्यता" else "University / Accreditation / Regulatory Body"
+                            } else {
+                                strings.affiliationBoard
+                            },
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        val boardOptions = if (institutionType == InstitutionType.COLLEGE) {
+                            listOf("UGC", "AICTE", "NAAC Accredited", "State University", "Autonomous")
+                        } else {
+                            listOf("CBSE", "ICSE", "State Board", "IB", "NIOS")
+                        }
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf("CBSE", "ICSE", "State Board", "IB", "NIOS").forEach { option ->
+                            boardOptions.forEach { option ->
                                 FilterChip(
                                     selected = board == option,
                                     onClick = { board = option },
@@ -419,13 +503,33 @@ fun SchoolOnboardingScreen(
                             )
                         }
 
-                        OutlinedTextField(
-                            value = principalName,
-                            onValueChange = { principalName = it },
-                            label = { Text(strings.principalName) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = principalName,
+                                onValueChange = { principalName = it },
+                                label = {
+                                    Text(
+                                        if (institutionType == InstitutionType.COLLEGE) {
+                                            if (isHindi) "प्रधानाचार्य / डीन का नाम" else "Principal / Dean Name"
+                                        } else {
+                                            strings.principalName
+                                        }
+                                    )
+                                },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = authorizedAdminName,
+                                onValueChange = { authorizedAdminName = it },
+                                label = { Text(if (isHindi) "अधिकृत एडमिन का नाम" else "Authorized Admin Name") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -445,6 +549,27 @@ fun SchoolOnboardingScreen(
                                 label = { Text(strings.contactEmail) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = website,
+                                onValueChange = { website = it },
+                                label = { Text(if (isHindi) "वेबसाइट (वैकल्पिक)" else "Official Website (Optional)") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = recognitionDetails,
+                                onValueChange = { recognitionDetails = it },
+                                label = { Text(if (isHindi) "मान्यता विवरण (वैकल्पिक)" else "Recognition Details (Optional)") },
+                                singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -635,12 +760,13 @@ fun SchoolOnboardingScreen(
                                     principalName.trim().length < 2 || contactPhone.trim().length < 7 ||
                                     contactEmail.trim().length < 3 || strength < 1L
                                 ) {
-                                    formError = if (isHindi) "कृपया स्कूल के सभी आवश्यक विवरण भरें।" else "Please complete all required school registration fields."
+                                    formError = if (isHindi) "कृपया संस्थान के सभी आवश्यक विवरण भरें।" else "Please complete all required institution registration fields."
                                 } else if (!dpdpConsent) {
                                     formError = if (isHindi) "कृपया आगे बढ़ने के लिए DPDP डेटा सहमति स्वीकार करें।" else "Please accept DPDP Act 2023 data processing consent to proceed."
                                 } else {
                                     formError = null
                                     onRegisterSchool(
+                                        institutionType,
                                         schoolName,
                                         pickedLogoName,
                                         schoolType,
@@ -653,8 +779,11 @@ fun SchoolOnboardingScreen(
                                         state,
                                         pinCode,
                                         principalName,
+                                        authorizedAdminName.ifBlank { principalName },
                                         contactPhone,
                                         contactEmail,
+                                        website,
+                                        recognitionDetails,
                                         pickedDocName,
                                         dpdpConsent,
                                         chosenPlan,
@@ -705,6 +834,7 @@ fun SchoolOnboardingScreen(
                         ) {
                             listOf(
                                 UserRole.SCHOOL_ADMIN,
+                                UserRole.COLLEGE_ADMIN,
                                 UserRole.PRINCIPAL,
                                 UserRole.TEACHER,
                                 UserRole.ACCOUNTANT,
@@ -721,7 +851,7 @@ fun SchoolOnboardingScreen(
                         Button(
                             onClick = {
                                 if (joinCode.trim().length < 4) {
-                                    formError = if (isHindi) "मान्य स्कूल कोड दर्ज करें।" else "Enter a valid school join code."
+                                    formError = if (isHindi) "मान्य कैंपस कोड दर्ज करें।" else "Enter a valid institution join code."
                                 } else {
                                     formError = null
                                     onJoinSchool(joinCode.trim(), joinRole)

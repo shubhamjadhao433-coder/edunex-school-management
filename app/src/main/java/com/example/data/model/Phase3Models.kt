@@ -407,6 +407,7 @@ object Phase3Permissions {
         UserRole.SUPER_ADMIN,
         UserRole.SCHOOL_OWNER,
         UserRole.SCHOOL_ADMIN,
+        UserRole.COLLEGE_ADMIN,
         UserRole.PRINCIPAL
     )
 

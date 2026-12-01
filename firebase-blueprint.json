@@ -13,7 +13,7 @@
         "activeSchoolOwnerId": { "type": "string" },
         "activeRole": {
           "type": "string",
-          "enum": ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL", "TEACHER", "ACCOUNTANT", "PARENT", "STUDENT"]
+          "enum": ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "COLLEGE_ADMIN", "PRINCIPAL", "TEACHER", "ACCOUNTANT", "PARENT", "STUDENT"]
         },
         "language": { "type": "string", "enum": ["en", "hi"] },
         "darkMode": { "type": "boolean" },
@@ -65,9 +65,16 @@
         "ownerEmail": { "type": "string" },
         "schoolName": { "type": "string" },
         "schoolLogoName": { "type": "string" },
+        "institutionType": { "type": "string", "enum": ["SCHOOL", "COLLEGE"] },
+        "institutionCode": { "type": "string" },
+        "studentSeq": { "type": "integer" },
+        "teacherSeq": { "type": "integer" },
         "schoolType": { "type": "string" },
         "registrationNumber": { "type": "string" },
         "affiliationBoard": { "type": "string" },
+        "recognitionDetails": { "type": "string" },
+        "authorizedAdminName": { "type": "string" },
+        "website": { "type": "string" },
         "studentStrength": { "type": "integer" },
         "address": { "type": "string" },
         "district": { "type": "string" },
@@ -92,6 +99,9 @@
         "rejectionReason": { "type": "string" },
         "reviewNotes": { "type": "string" },
         "infoRequestMessage": { "type": "string" },
+        "reviewedByUid": { "type": "string" },
+        "approvedAt": { "type": "integer" },
+        "rejectedAt": { "type": "integer" },
         "academicYear": { "type": "string" },
         "workingDays": { "type": "string" },
         "timeZone": { "type": "string" },
@@ -618,6 +628,261 @@
         "cardSerial": { "type": "string" }
       },
       "required": ["schoolId", "schoolOwnerId", "personType", "personId", "cardSerial", "status", "createdAt", "updatedAt"]
+    },
+    "InstitutionRegistration": {
+      "title": "InstitutionRegistration",
+      "description": "Duplicate registration guard keyed by normalized registration number or contact email.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "institutionType": { "type": "string", "enum": ["SCHOOL", "COLLEGE"] },
+        "registrationNumber": { "type": "string" },
+        "contactEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "ownerId", "institutionType", "createdAt"]
+    },
+    "IdClaim": {
+      "title": "IdClaim",
+      "description": "Single-document hash-verified activation claim for generated Student and Teacher IDs without exposing PII.",
+      "type": "object",
+      "properties": {
+        "generatedId": { "type": "string" },
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "role": { "type": "string", "enum": ["STUDENT", "TEACHER"] },
+        "entityId": { "type": "string" },
+        "activationCodeHash": { "type": "string" },
+        "activationStatus": { "type": "string", "enum": ["INVITED", "ACTIVE", "DEACTIVATED"] },
+        "claimedUid": { "type": "string" },
+        "submittedClaimHash": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["generatedId", "schoolId", "schoolOwnerId", "role", "entityId", "activationCodeHash", "activationStatus", "createdAt", "updatedAt"]
+    },
+    "AccountInvite": {
+      "title": "AccountInvite",
+      "description": "Admin-managed invite record for sharing one-time activation codes with students and teachers.",
+      "type": "object",
+      "properties": {
+        "generatedId": { "type": "string" },
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "role": { "type": "string", "enum": ["STUDENT", "TEACHER"] },
+        "entityId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "activationCode": { "type": "string" },
+        "activationStatus": { "type": "string", "enum": ["INVITED", "ACTIVE", "DEACTIVATED"] },
+        "claimedUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["generatedId", "schoolId", "schoolOwnerId", "role", "entityId", "fullName", "activationCode", "activationStatus", "createdAt", "updatedAt"]
+    },
+    "Department": {
+      "title": "Department",
+      "description": "Academic department for College and University campuses.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "hodName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "name", "code", "createdAt", "updatedAt"]
+    },
+    "CourseProgram": {
+      "title": "CourseProgram",
+      "description": "College degree or diploma program under a department.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "departmentId": { "type": "string" },
+        "departmentName": { "type": "string" },
+        "name": { "type": "string" },
+        "code": { "type": "string" },
+        "durationSemesters": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "departmentId", "departmentName", "name", "code", "durationSemesters", "createdAt", "updatedAt"]
+    },
+    "SemesterTerm": {
+      "title": "SemesterTerm",
+      "description": "College semester schedule term linked to a course program.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "courseId": { "type": "string" },
+        "courseName": { "type": "string" },
+        "name": { "type": "string" },
+        "semesterNumber": { "type": "integer" },
+        "academicYear": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "courseId", "courseName", "name", "semesterNumber", "createdAt", "updatedAt"]
+    },
+    "HomeworkAssignment": {
+      "title": "HomeworkAssignment",
+      "description": "Class or course homework assignment posted by faculty or school leadership.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "className": { "type": "string" },
+        "section": { "type": "string" },
+        "subject": { "type": "string" },
+        "dueDate": { "type": "string" },
+        "teacherUid": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "maxMarks": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "accessibleUids", "title", "className", "section", "subject", "dueDate", "teacherUid", "createdAt", "updatedAt"]
+    },
+    "AssignmentSubmission": {
+      "title": "AssignmentSubmission",
+      "description": "Student assignment submission and teacher grading record.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "assignmentId": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "studentName": { "type": "string" },
+        "submissionNote": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "status": { "type": "string", "enum": ["SUBMITTED", "GRADED"] },
+        "marksObtained": { "type": "integer" },
+        "teacherFeedback": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "accessibleUids", "assignmentId", "studentId", "studentUid", "studentName", "submissionNote", "status", "createdAt", "updatedAt"]
+    },
+    "ExamSchedule": {
+      "title": "ExamSchedule",
+      "description": "Scheduled school or college examination paper.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "examName": { "type": "string" },
+        "className": { "type": "string" },
+        "section": { "type": "string" },
+        "subject": { "type": "string" },
+        "examDate": { "type": "string" },
+        "startTime": { "type": "string" },
+        "endTime": { "type": "string" },
+        "room": { "type": "string" },
+        "maxMarks": { "type": "integer" },
+        "passingMarks": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "accessibleUids", "examName", "className", "section", "subject", "examDate", "maxMarks", "createdAt", "updatedAt"]
+    },
+    "ExamResult": {
+      "title": "ExamResult",
+      "description": "Published student examination result and grade.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "examId": { "type": "string" },
+        "examName": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "studentUid": { "type": "string" },
+        "parentUids": { "type": "array" },
+        "className": { "type": "string" },
+        "subject": { "type": "string" },
+        "marksObtained": { "type": "number" },
+        "maxMarks": { "type": "number" },
+        "percentage": { "type": "number" },
+        "grade": { "type": "string" },
+        "remarks": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "accessibleUids", "examId", "studentId", "studentName", "subject", "marksObtained", "maxMarks", "grade", "createdAt", "updatedAt"]
+    },
+    "TimetableEntry": {
+      "title": "TimetableEntry",
+      "description": "Weekly period slot for school classes or college semesters.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "dayOfWeek": { "type": "string" },
+        "periodLabel": { "type": "string" },
+        "startTime": { "type": "string" },
+        "endTime": { "type": "string" },
+        "className": { "type": "string" },
+        "section": { "type": "string" },
+        "subject": { "type": "string" },
+        "teacherName": { "type": "string" },
+        "room": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "accessibleUids", "dayOfWeek", "startTime", "endTime", "className", "section", "subject", "createdAt", "updatedAt"]
+    },
+    "AcademicCalendarEvent": {
+      "title": "AcademicCalendarEvent",
+      "description": "Campus holiday, examination window, or cultural/academic event.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "accessibleUids": { "type": "array" },
+        "title": { "type": "string" },
+        "eventDate": { "type": "string" },
+        "category": { "type": "string", "enum": ["HOLIDAY", "EXAM", "EVENT", "MEETING"] },
+        "description": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "accessibleUids", "title", "eventDate", "category", "createdAt", "updatedAt"]
+    },
+    "TeacherMessage": {
+      "title": "TeacherMessage",
+      "description": "Direct teacher-to-parent communication scoped to participant UIDs.",
+      "type": "object",
+      "properties": {
+        "schoolId": { "type": "string" },
+        "schoolOwnerId": { "type": "string" },
+        "participantUids": { "type": "array" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string" },
+        "recipientUid": { "type": "string" },
+        "recipientName": { "type": "string" },
+        "studentId": { "type": "string" },
+        "studentName": { "type": "string" },
+        "body": { "type": "string" },
+        "readByUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["schoolId", "schoolOwnerId", "participantUids", "senderUid", "senderName", "senderRole", "recipientUid", "body", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -770,6 +1035,58 @@
     "/support_tickets/{ticketId}": {
       "schema": { "$ref": "#/entities/SupportTicket" },
       "description": "Platform support tickets."
+    },
+    "/institution_registrations/{regKey}": {
+      "schema": { "$ref": "#/entities/InstitutionRegistration" },
+      "description": "Unique registration lock preventing duplicate school/college signups."
+    },
+    "/id_claims/{claimId}": {
+      "schema": { "$ref": "#/entities/IdClaim" },
+      "description": "Single-document hash-verified activation claim for generated Student and Teacher IDs."
+    },
+    "/schools/{schoolId}/account_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AccountInvite" },
+      "description": "Admin-managed invite records holding one-time activation codes."
+    },
+    "/schools/{schoolId}/departments/{deptId}": {
+      "schema": { "$ref": "#/entities/Department" },
+      "description": "College academic departments."
+    },
+    "/schools/{schoolId}/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/CourseProgram" },
+      "description": "College courses and degree programs."
+    },
+    "/schools/{schoolId}/semesters/{semesterId}": {
+      "schema": { "$ref": "#/entities/SemesterTerm" },
+      "description": "College semester terms."
+    },
+    "/schools/{schoolId}/homework_assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/HomeworkAssignment" },
+      "description": "Homework and assignments posted by faculty."
+    },
+    "/schools/{schoolId}/assignment_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/AssignmentSubmission" },
+      "description": "Student homework submissions and faculty evaluations."
+    },
+    "/schools/{schoolId}/exams/{examId}": {
+      "schema": { "$ref": "#/entities/ExamSchedule" },
+      "description": "Scheduled exams and room allocations."
+    },
+    "/schools/{schoolId}/exam_results/{resultId}": {
+      "schema": { "$ref": "#/entities/ExamResult" },
+      "description": "Published exam scores and report card entries."
+    },
+    "/schools/{schoolId}/timetable_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/TimetableEntry" },
+      "description": "Class and semester timetable periods."
+    },
+    "/schools/{schoolId}/academic_calendar/{eventId}": {
+      "schema": { "$ref": "#/entities/AcademicCalendarEvent" },
+      "description": "Institution holidays, exams, and event calendar."
+    },
+    "/schools/{schoolId}/teacher_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/TeacherMessage" },
+      "description": "Direct teacher-parent messaging threads."
     }
   }
 }

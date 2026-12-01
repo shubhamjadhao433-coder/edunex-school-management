@@ -977,13 +977,19 @@ class EduNexRepository(
     ): Result<Unit> {
         val path = "schools/${school.id}"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             require(isVerifiedSuperAdminAsync()) { "Only Super Admin can verify or update platform schools" }
             val updates = mutableMapOf<String, Any>(
                 "verificationStatus" to verificationStatus.name,
                 "subscriptionStatus" to subscriptionStatus.name,
+                "reviewedByUid" to uid,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (verificationStatus == VerificationStatus.APPROVED) {
+                updates["approvedAt"] = System.currentTimeMillis()
+            } else if (verificationStatus == VerificationStatus.REJECTED) {
+                updates["rejectedAt"] = System.currentTimeMillis()
+            }
             if (!rejectionReason.isNullOrBlank()) {
                 updates["rejectionReason"] = rejectionReason.trim().take(300)
             }
@@ -1008,6 +1014,16 @@ class EduNexRepository(
                 reason = auditReason,
                 previousStatus = school.verificationStatus,
                 newStatus = verificationStatus.name
+            )
+            upsertTargetedNotification(
+                school = school,
+                dedupKey = "verif_${school.id}_${verificationStatus.name}",
+                title = "Institution Verification: ${verificationStatus.titleEn}",
+                message = auditReason ?: "${school.schoolName} status updated to ${verificationStatus.titleEn}.",
+                category = NotificationCategory.VERIFICATION,
+                targetRole = "SCHOOL_OWNER",
+                targetUids = listOf(school.ownerId),
+                deepLinkSection = "PROFILE"
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1158,6 +1174,9 @@ class EduNexRepository(
         var path = "schools/${school.id}/students"
         return try {
             val uid = requireUserId()
+            require(school.verificationStatus == VerificationStatus.APPROVED.name) {
+                "Institution must be APPROVED by Super Admin before admitting students."
+            }
             require(fullName.trim().length in 2..80) { "Student name must be 2 to 80 characters" }
             require(admissionNo.trim().length in 1..40) { "Admission number required" }
             require(className.trim().length in 1..30) { "Class name required" }
@@ -1210,6 +1229,9 @@ class EduNexRepository(
         var path = "schools/${school.id}/teachers"
         return try {
             val uid = requireUserId()
+            require(school.verificationStatus == VerificationStatus.APPROVED.name) {
+                "Institution must be APPROVED by Super Admin before adding teachers."
+            }
             require(fullName.trim().length in 2..80) { "Teacher name must be 2 to 80 characters" }
             require(employeeCode.trim().length in 1..40) { "Employee code required" }
             require(subject.trim().length in 1..60) { "Subject required" }

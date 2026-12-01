@@ -3,20 +3,29 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.model.AcademicCalendarEvent
 import com.example.data.model.AcademicYear
+import com.example.data.model.AccountInviteRecord
+import com.example.data.model.AssignmentSubmission
 import com.example.data.model.AttendanceRecord
+import com.example.data.model.AttendanceSession
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.AuditLog
 import com.example.data.model.BillingCycle
 import com.example.data.model.ClassSection
-import com.example.data.model.AttendanceSession
+import com.example.data.model.CourseProgram
+import com.example.data.model.DepartmentItem
+import com.example.data.model.ExamResult
+import com.example.data.model.ExamSchedule
 import com.example.data.model.FeeCategory
 import com.example.data.model.FeeFrequency
 import com.example.data.model.FeePaymentRecord
 import com.example.data.model.FeeRecord
 import com.example.data.model.FeeStatus
 import com.example.data.model.FeeStructure
+import com.example.data.model.HomeworkAssignment
 import com.example.data.model.IdCardRecord
+import com.example.data.model.InstitutionType
 import com.example.data.model.MembershipStatus
 import com.example.data.model.NotificationCategory
 import com.example.data.model.ParentLinkStatus
@@ -33,6 +42,7 @@ import com.example.data.model.SchoolClass
 import com.example.data.model.SchoolMembership
 import com.example.data.model.SchoolNavSection
 import com.example.data.model.SchoolNotification
+import com.example.data.model.SemesterTerm
 import com.example.data.model.StaffCategory
 import com.example.data.model.StaffMember
 import com.example.data.model.Student
@@ -48,17 +58,21 @@ import com.example.data.model.SupportTicket
 import com.example.data.model.Teacher
 import com.example.data.model.TeacherAttendanceRecord
 import com.example.data.model.TeacherClassAssignment
+import com.example.data.model.TeacherMessage
 import com.example.data.model.TeacherSubjectAssignment
 import com.example.data.model.TenantAuthValidator
 import com.example.data.model.TicketStatus
+import com.example.data.model.TimetableEntry
 import com.example.data.model.UserProfile
 import com.example.data.model.UserRole
 import com.example.data.model.VerificationStatus
 import com.example.data.preferences.AppSettings
 import com.example.data.preferences.UserPreferences
 import com.example.data.repository.EduNexRepository
+import com.example.data.repository.GeneratedAccountResult
 import com.example.data.repository.Phase3Repository
 import com.example.data.repository.Phase4Repository
+import com.example.data.repository.Phase4bRepository
 import com.example.localization.AppLanguage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -104,7 +118,8 @@ class EduNexViewModel(
     private val preferences: UserPreferences,
     private val currentUserId: String,
     private val phase3Repo: Phase3Repository = Phase3Repository(repository.firestoreInstance()),
-    private val phase4Repo: Phase4Repository = Phase4Repository(repository.firestoreInstance(), repository.authInstance())
+    private val phase4Repo: Phase4Repository = Phase4Repository(repository.firestoreInstance(), repository.authInstance()),
+    private val phase4bRepo: Phase4bRepository = Phase4bRepository(repository.firestoreInstance(), repository.authInstance())
 ) : ViewModel() {
 
     private companion object {
@@ -188,6 +203,80 @@ class EduNexViewModel(
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading
         )
+
+    // ==================== PHASE 4B STATE FLOWS ====================
+
+    val accountInvitesState: StateFlow<UiState<List<AccountInviteRecord>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4bRepo.observeAccountInvites(schoolId, currentUserId, Phase3Permissions.canManageStudents(role))
+                .toUiStateFlow("Failed to load generated IDs")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val departmentsState: StateFlow<UiState<List<DepartmentItem>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4bRepo.observeDepartments(schoolId, currentUserId).toUiStateFlow("Failed to load departments")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val coursesState: StateFlow<UiState<List<CourseProgram>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4bRepo.observeCourses(schoolId, currentUserId).toUiStateFlow("Failed to load courses")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val semestersState: StateFlow<UiState<List<SemesterTerm>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4bRepo.observeSemesters(schoolId, currentUserId).toUiStateFlow("Failed to load semesters")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val homeworkState: StateFlow<UiState<List<HomeworkAssignment>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4bRepo.observeHomework(schoolId, currentUserId).toUiStateFlow("Failed to load homework")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val submissionsState: StateFlow<UiState<List<AssignmentSubmission>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4bRepo.observeSubmissions(
+                schoolId,
+                currentUserId,
+                Phase3Permissions.canManageStudents(role) || role == UserRole.TEACHER
+            ).toUiStateFlow("Failed to load submissions")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val examsState: StateFlow<UiState<List<ExamSchedule>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4bRepo.observeExams(schoolId, currentUserId).toUiStateFlow("Failed to load exams")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val examResultsState: StateFlow<UiState<List<ExamResult>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4bRepo.observeExamResults(schoolId, currentUserId, role).toUiStateFlow("Failed to load exam results")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val timetableState: StateFlow<UiState<List<TimetableEntry>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4bRepo.observeTimetable(schoolId, currentUserId).toUiStateFlow("Failed to load timetable")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val calendarState: StateFlow<UiState<List<AcademicCalendarEvent>>> =
+        activeSchoolIdFlow.flatMapLatest { schoolId ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4bRepo.observeCalendar(schoolId, currentUserId).toUiStateFlow("Failed to load calendar")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
+
+    val messagesState: StateFlow<UiState<List<TeacherMessage>>> =
+        schoolAndRoleFlow.flatMapLatest { (schoolId, role) ->
+            if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
+            else phase4bRepo.observeMessages(schoolId, currentUserId, Phase3Permissions.canManageStudents(role))
+                .toUiStateFlow("Failed to load messages")
+        }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
 
     val mySchoolsState: StateFlow<UiState<List<School>>> =
         repository.observeMySchools(currentUserId)
@@ -282,7 +371,7 @@ class EduNexViewModel(
             when {
                 schoolId.isNullOrBlank() -> flowOf(UiState.Success(emptyList()))
                 role in listOf(
-                    UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN,
+                    UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.COLLEGE_ADMIN,
                     UserRole.PRINCIPAL, UserRole.ACCOUNTANT, UserRole.SUPER_ADMIN
                 ) -> repository.observeTeachers(schoolId, currentUserId).toUiStateFlow("Failed to load teachers")
                 role == UserRole.TEACHER -> phase3Repo.observeSelfTeacherRecord(schoolId, currentUserId)
@@ -463,7 +552,8 @@ class EduNexViewModel(
             if (schoolId.isNullOrBlank()) flowOf(UiState.Success(emptyList()))
             else {
                 val isLeadership = role in listOf(
-                    UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.SUPER_ADMIN
+                    UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.COLLEGE_ADMIN,
+                    UserRole.PRINCIPAL, UserRole.SUPER_ADMIN
                 )
                 repository.observeNotifications(schoolId, currentUserId, isLeadership).toUiStateFlow("Failed to load notices")
             }
@@ -805,7 +895,7 @@ class EduNexViewModel(
         action: PendingAuthAction,
         mySchools: List<School>,
         onShowSchoolPicker: () -> Unit,
-        onOpenRegisterSchool: (schoolName: String, principalName: String) -> Unit
+        onOpenRegisterSchool: (schoolName: String, principalName: String, institutionType: InstitutionType) -> Unit
     ) {
         when (action) {
             is PendingAuthAction.DirectSignIn -> {
@@ -867,7 +957,10 @@ class EduNexViewModel(
                 )
             }
             is PendingAuthAction.StartNewSchoolRegistration -> {
-                onOpenRegisterSchool(action.schoolName, action.principalName)
+                onOpenRegisterSchool(action.schoolName, action.principalName, action.institutionType)
+            }
+            is PendingAuthAction.ClaimGeneratedAccount -> {
+                claimAccountWithGeneratedId(action.generatedId, action.activationCode)
             }
         }
     }
@@ -1210,8 +1303,17 @@ class EduNexViewModel(
                 previousSchool, previousClass, fatherName, motherName, guardianName, parentPhone,
                 secondaryPhone, parentEmail, relationship, guardianAddress, emergencyContact,
                 medicalAllergies, medicalConditions, medicalInstructions, canWriteMedical
-            ).onSuccess {
-                _snackbarEvents.tryEmit(if (editingStudent == null) "Student $fullName admitted" else "Updated $fullName")
+            ).onSuccess { newId ->
+                if (editingStudent == null) {
+                    val cred = phase4bRepo.issueInviteForExistingMember(school, "STUDENT", newId, fullName).getOrNull()
+                    if (cred != null) {
+                        _snackbarEvents.tryEmit("Student $fullName admitted • ID: ${cred.generatedId} • Code: ${cred.activationCode}")
+                    } else {
+                        _snackbarEvents.tryEmit("Student $fullName admitted")
+                    }
+                } else {
+                    _snackbarEvents.tryEmit("Updated $fullName")
+                }
                 onSuccess()
             }.onFailure {
                 _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save student")
@@ -1330,8 +1432,17 @@ class EduNexViewModel(
                 photoName, photoUri, dateOfBirth, gender, phone, email, address, qualification,
                 specialization, experienceYears, joiningDate, department, designation, assignedSubjects,
                 assignedClasses, monthlySalaryInr, status
-            ).onSuccess {
-                _snackbarEvents.tryEmit(if (editingTeacher == null) "Teacher $fullName added" else "Updated $fullName")
+            ).onSuccess { newId ->
+                if (editingTeacher == null) {
+                    val cred = phase4bRepo.issueInviteForExistingMember(school, "TEACHER", newId, fullName).getOrNull()
+                    if (cred != null) {
+                        _snackbarEvents.tryEmit("Teacher $fullName added • ID: ${cred.generatedId} • Code: ${cred.activationCode}")
+                    } else {
+                        _snackbarEvents.tryEmit("Teacher $fullName added")
+                    }
+                } else {
+                    _snackbarEvents.tryEmit("Updated $fullName")
+                }
                 onSuccess()
             }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save teacher") }
             _isBusy.value = false
@@ -1760,6 +1871,343 @@ class EduNexViewModel(
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.localizedMessage ?: "Failed to record payment")
             }
+            _isBusy.value = false
+        }
+    }
+
+    // ==================== PHASE 4B ACTIONS ====================
+
+    fun registerInstitution(
+        institutionType: InstitutionType,
+        schoolName: String,
+        schoolLogoName: String?,
+        schoolType: String,
+        registrationNumber: String,
+        affiliationBoard: String,
+        recognitionDetails: String,
+        authorizedAdminName: String,
+        website: String,
+        studentStrength: Long,
+        address: String,
+        district: String,
+        city: String,
+        state: String,
+        pinCode: String,
+        principalName: String,
+        contactPhone: String,
+        contactEmail: String,
+        verificationDocName: String,
+        dpdpConsentAccepted: Boolean,
+        selectedPlan: SubscriptionPlanConfig?,
+        billingCycle: BillingCycle,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.registerInstitution(
+                institutionType = institutionType,
+                schoolName = schoolName,
+                schoolLogoName = schoolLogoName,
+                schoolType = schoolType,
+                registrationNumber = registrationNumber,
+                affiliationBoard = affiliationBoard,
+                recognitionDetails = recognitionDetails,
+                authorizedAdminName = authorizedAdminName,
+                website = website,
+                studentStrength = studentStrength,
+                address = address,
+                district = district,
+                city = city,
+                state = state,
+                pinCode = pinCode,
+                principalName = principalName,
+                contactPhone = contactPhone,
+                contactEmail = contactEmail,
+                verificationDocName = verificationDocName,
+                dpdpConsentAccepted = dpdpConsentAccepted,
+                selectedPlan = selectedPlan,
+                billingCycle = billingCycle
+            ).onSuccess { inst ->
+                preferences.recordSavedTenant(
+                    SavedSchoolTenant(
+                        schoolId = inst.id,
+                        schoolName = inst.schoolName,
+                        joinCode = inst.joinCode,
+                        roleName = if (institutionType == InstitutionType.COLLEGE) UserRole.COLLEGE_ADMIN.name else UserRole.SCHOOL_OWNER.name
+                    )
+                )
+                _snackbarEvents.tryEmit("Submitted ${inst.schoolName} (${inst.institutionCode}) — Pending Super Admin verification")
+                _selectedTab.value = MainTab.DASHBOARD
+                onComplete()
+            }.onFailure { err ->
+                _snackbarEvents.tryEmit(err.localizedMessage ?: "Institution registration failed")
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun resubmitInstitutionApplication(
+        school: School,
+        schoolName: String,
+        affiliationBoard: String,
+        recognitionDetails: String,
+        authorizedAdminName: String,
+        website: String,
+        address: String,
+        district: String,
+        state: String,
+        pinCode: String,
+        principalName: String,
+        contactPhone: String,
+        contactEmail: String,
+        verificationDocName: String,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.resubmitInstitutionApplication(
+                school, schoolName, affiliationBoard, recognitionDetails, authorizedAdminName,
+                website, address, district, state, pinCode, principalName, contactPhone, contactEmail, verificationDocName
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Application updated and resubmitted for verification")
+                onComplete()
+            }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Resubmission failed") }
+            _isBusy.value = false
+        }
+    }
+
+    fun issueInviteForMember(
+        school: School,
+        role: String,
+        entityId: String,
+        fullName: String,
+        existingGeneratedId: String? = null,
+        onIssued: (GeneratedAccountResult) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.issueInviteForExistingMember(school, role, entityId, fullName, existingGeneratedId)
+                .onSuccess { res ->
+                    _snackbarEvents.tryEmit("ID: ${res.generatedId} • Invite Code: ${res.activationCode}")
+                    onIssued(res)
+                }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to generate credential") }
+            _isBusy.value = false
+        }
+    }
+
+    fun toggleMemberActivation(
+        school: School,
+        role: String,
+        entityId: String,
+        generatedId: String,
+        activate: Boolean
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.toggleMemberActivation(school, role, entityId, generatedId, activate)
+                .onSuccess { _snackbarEvents.tryEmit(if (activate) "Activated $generatedId" else "Deactivated $generatedId") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Status update failed") }
+            _isBusy.value = false
+        }
+    }
+
+    fun claimAccountWithGeneratedId(generatedId: String, activationCode: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.claimAccountWithGeneratedId(generatedId, activationCode)
+                .onSuccess { res ->
+                    preferences.recordSavedTenant(
+                        SavedSchoolTenant(
+                            schoolId = res.schoolId,
+                            schoolName = res.schoolName,
+                            joinCode = res.generatedId,
+                            roleName = res.role.name,
+                            credentialId = res.generatedId
+                        )
+                    )
+                    _selectedTab.value = MainTab.DASHBOARD
+                    _schoolSection.value = SchoolNavSection.DASHBOARD
+                    _snackbarEvents.tryEmit("Activated ${res.generatedId} at ${res.schoolName}")
+                    onSuccess()
+                }.onFailure { err ->
+                    _snackbarEvents.tryEmit(err.localizedMessage ?: "Could not activate EduNex ID")
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveDepartment(school: School, name: String, code: String, hodName: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.saveDepartment(school, name, code, hodName)
+                .onSuccess { _snackbarEvents.tryEmit("Saved department $name") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save department") }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveCourse(school: School, department: DepartmentItem, name: String, code: String, durationSemesters: Long) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.saveCourse(school, department, name, code, durationSemesters)
+                .onSuccess { _snackbarEvents.tryEmit("Saved course $name") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save course") }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveSemester(school: School, course: CourseProgram, name: String, semesterNumber: Long, academicYear: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.saveSemester(school, course, name, semesterNumber, academicYear)
+                .onSuccess { _snackbarEvents.tryEmit("Saved semester $name") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save semester") }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveHomework(
+        school: School,
+        title: String,
+        description: String,
+        className: String,
+        section: String,
+        subject: String,
+        dueDate: String,
+        maxMarks: Long,
+        targetStudents: List<Student>,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.saveHomework(school, title, description, className, section, subject, dueDate, maxMarks, targetStudents)
+                .onSuccess {
+                    _snackbarEvents.tryEmit("Assigned homework: $title")
+                    onSuccess()
+                }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to post homework") }
+            _isBusy.value = false
+        }
+    }
+
+    fun submitHomework(
+        school: School,
+        assignment: HomeworkAssignment,
+        student: Student,
+        note: String,
+        attachmentName: String?,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.submitHomework(school, assignment, student, note, attachmentName)
+                .onSuccess {
+                    _snackbarEvents.tryEmit("Submitted work for ${assignment.title}")
+                    onSuccess()
+                }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Submission failed") }
+            _isBusy.value = false
+        }
+    }
+
+    fun gradeSubmission(school: School, submission: AssignmentSubmission, marks: Long, feedback: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.gradeSubmission(school, submission, marks, feedback)
+                .onSuccess { _snackbarEvents.tryEmit("Graded ${submission.studentName}") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Grading failed") }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveExamSchedule(
+        school: School,
+        examName: String,
+        className: String,
+        section: String,
+        subject: String,
+        examDate: String,
+        startTime: String,
+        endTime: String,
+        room: String,
+        maxMarks: Long,
+        passingMarks: Long,
+        targetStudents: List<Student>,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.saveExamSchedule(
+                school, examName, className, section, subject, examDate, startTime, endTime, room, maxMarks, passingMarks, targetStudents
+            ).onSuccess {
+                _snackbarEvents.tryEmit("Scheduled exam: $examName ($subject)")
+                onSuccess()
+            }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to schedule exam") }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveExamResult(
+        school: School,
+        exam: ExamSchedule,
+        student: Student,
+        marksObtained: Double,
+        remarks: String
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.saveExamResult(school, exam, student, marksObtained, remarks)
+                .onSuccess { _snackbarEvents.tryEmit("Saved marks for ${student.fullName}") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save result") }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveTimetableEntry(
+        school: School,
+        dayOfWeek: String,
+        periodLabel: String,
+        startTime: String,
+        endTime: String,
+        className: String,
+        section: String,
+        subject: String,
+        teacherName: String,
+        room: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.saveTimetableEntry(school, dayOfWeek, periodLabel, startTime, endTime, className, section, subject, teacherName, room)
+                .onSuccess {
+                    _snackbarEvents.tryEmit("Added timetable slot ($dayOfWeek • $subject)")
+                    onSuccess()
+                }.onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to save timetable slot") }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveCalendarEvent(school: School, title: String, eventDate: String, category: String, description: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.saveCalendarEvent(school, title, eventDate, category, description)
+                .onSuccess { _snackbarEvents.tryEmit("Added calendar event: $title") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Failed to add event") }
+            _isBusy.value = false
+        }
+    }
+
+    fun sendTeacherMessage(
+        school: School,
+        senderRole: UserRole,
+        recipientUid: String,
+        recipientName: String,
+        student: Student?,
+        body: String
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            phase4bRepo.sendTeacherMessage(school, senderRole, recipientUid, recipientName, student, body)
+                .onSuccess { _snackbarEvents.tryEmit("Message sent to $recipientName") }
+                .onFailure { _snackbarEvents.tryEmit(it.localizedMessage ?: "Message failed") }
             _isBusy.value = false
         }
     }
