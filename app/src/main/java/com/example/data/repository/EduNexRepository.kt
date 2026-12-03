@@ -1022,6 +1022,7 @@ class EduNexRepository(
                 message = auditReason ?: "${school.schoolName} status updated to ${verificationStatus.titleEn}.",
                 category = NotificationCategory.VERIFICATION,
                 targetRole = "SCHOOL_OWNER",
+                senderName = auth.currentUser?.displayName ?: "Super Admin",
                 targetUids = listOf(school.ownerId),
                 deepLinkSection = "PROFILE"
             )

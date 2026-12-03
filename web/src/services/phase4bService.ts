@@ -18,20 +18,15 @@ import type { User } from "firebase/auth";
 import {
   Phase4bHelpers,
   type AcademicCalendarEvent,
-  type AccountInviteRecord,
-  type AssignmentSubmission,
   type BillingCycle,
   type CourseProgram,
   type DepartmentItem,
-  type ExamResult,
   type ExamSchedule,
   type HomeworkAssignment,
   type InstitutionType,
   type School,
-  type SemesterTerm,
   type Student,
   type SubscriptionPlanConfig,
-  type TeacherMessage,
   type TimetableEntry,
   type UserRole,
 } from "../types/edunex";
@@ -303,32 +298,54 @@ export async function issueGeneratedIdInvite(
   }
 
   const claimHash = await Phase4bHelpers.buildClaimHash(assignedGeneratedId, activationCode);
+  const claimRef = doc(db, "id_claims", assignedGeneratedId);
+  const inviteRef = doc(db, "schools", school.id, "account_invites", assignedGeneratedId);
+  const [claimExisting, inviteExisting] = await Promise.all([getDoc(claimRef), getDoc(inviteRef)]);
   const batch = writeBatch(db);
-  batch.set(doc(db, "id_claims", assignedGeneratedId), {
-    generatedId: assignedGeneratedId,
-    schoolId: school.id,
-    schoolOwnerId: school.ownerId,
-    role,
-    entityId,
-    activationCodeHash: claimHash,
-    activationStatus: "INVITED",
-    claimedUid: null,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
-  batch.set(doc(db, "schools", school.id, "account_invites", assignedGeneratedId), {
-    generatedId: assignedGeneratedId,
-    schoolId: school.id,
-    schoolOwnerId: school.ownerId,
-    role,
-    entityId,
-    fullName: fullName.trim().slice(0, 80),
-    activationCode,
-    activationStatus: "INVITED",
-    claimedUid: null,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  if (claimExisting.exists()) {
+    batch.update(claimRef, {
+      activationCodeHash: claimHash,
+      activationStatus: "INVITED",
+      claimedUid: null,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(claimRef, {
+      generatedId: assignedGeneratedId,
+      schoolId: school.id,
+      schoolOwnerId: school.ownerId,
+      role,
+      entityId,
+      activationCodeHash: claimHash,
+      activationStatus: "INVITED",
+      claimedUid: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+  if (inviteExisting.exists()) {
+    batch.update(inviteRef, {
+      fullName: fullName.trim().slice(0, 80),
+      activationCode,
+      activationStatus: "INVITED",
+      claimedUid: null,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(inviteRef, {
+      generatedId: assignedGeneratedId,
+      schoolId: school.id,
+      schoolOwnerId: school.ownerId,
+      role,
+      entityId,
+      fullName: fullName.trim().slice(0, 80),
+      activationCode,
+      activationStatus: "INVITED",
+      claimedUid: null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
   batch.update(doc(db, "schools", school.id, role === "TEACHER" ? "teachers" : "students", entityId), {
     generatedId: assignedGeneratedId,
     activationStatus: "INVITED",
@@ -584,6 +601,16 @@ export async function submitHomeworkWork(
 ) {
   const docId = `${assignment.id}_${student.id}`;
   const ref = doc(db, "schools", school.id, "assignment_submissions", docId);
+  const existing = await getDoc(ref);
+  if (existing.exists()) {
+    await updateDoc(ref, {
+      submissionNote: submissionNote.trim(),
+      status: "RESUBMITTED",
+      updatedAt: serverTimestamp(),
+      ...(attachmentName?.trim() ? { attachmentName: attachmentName.trim() } : {}),
+    });
+    return;
+  }
   const accessible = Array.from(
     new Set([school.ownerId, user.uid, assignment.teacherUid, ...(student.parentUids || [])])
   ).slice(0, 50);

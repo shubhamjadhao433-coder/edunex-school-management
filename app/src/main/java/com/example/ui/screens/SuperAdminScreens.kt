@@ -559,6 +559,7 @@ private fun SuperAdminSchoolsTab(
     var districtFilter by remember { mutableStateOf("ALL") }
     var verificationFilter by remember { mutableStateOf("ALL") }
     var subscriptionFilter by remember { mutableStateOf("ALL") }
+    var institutionTypeFilter by remember { mutableStateOf("ALL") }
     var currentPage by remember { mutableIntStateOf(0) }
     var inspectingSchool by remember { mutableStateOf<School?>(null) }
 
@@ -573,14 +574,15 @@ private fun SuperAdminSchoolsTab(
             .sorted()
     }
 
-    val filtered = remember(schools, localSearch, stateFilter, districtFilter, verificationFilter, subscriptionFilter) {
+    val filtered = remember(schools, localSearch, stateFilter, districtFilter, verificationFilter, subscriptionFilter, institutionTypeFilter) {
         Phase2Analytics.filterSchools(
             schools = schools,
             query = localSearch,
             stateFilter = stateFilter,
             districtFilter = districtFilter,
             verificationFilter = verificationFilter,
-            subscriptionFilter = subscriptionFilter
+            subscriptionFilter = subscriptionFilter,
+            institutionTypeFilter = institutionTypeFilter
         )
     }
     val pageItems = remember(filtered, currentPage) {
@@ -601,11 +603,26 @@ private fun SuperAdminSchoolsTab(
         modifier = Modifier.fillMaxWidth()
     )
 
-    // Filter rows
+    // Institution Type + Verification Status Filter rows
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        listOf(
+            "ALL" to (if (isHindi) "सभी संस्थान" else "All Institutions"),
+            "SCHOOL" to (if (isHindi) "स्कूल" else "Schools"),
+            "COLLEGE" to (if (isHindi) "कॉलेज" else "Colleges")
+        ).forEach { (key, label) ->
+            FilterChip(
+                selected = institutionTypeFilter == key,
+                onClick = {
+                    institutionTypeFilter = key
+                    currentPage = 0
+                },
+                label = { Text(label) },
+                modifier = Modifier.testTag("super_admin_inst_filter_${key.lowercase()}")
+            )
+        }
         listOf("ALL", VerificationStatus.PENDING.name, VerificationStatus.UNDER_REVIEW.name, VerificationStatus.MORE_INFO_REQUIRED.name, VerificationStatus.APPROVED.name, VerificationStatus.REJECTED.name, VerificationStatus.SUSPENDED.name).forEach { st ->
             FilterChip(
                 selected = verificationFilter == st,
@@ -678,8 +695,8 @@ private fun SuperAdminSchoolsTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(school.schoolName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("${school.district}, ${school.state} (${school.pinCode}) • ${school.affiliationBoard}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${school.schoolName} (${school.institutionType})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("${school.institutionCode.ifBlank { school.joinCode }} • ${school.district}, ${school.state} (${school.pinCode}) • ${school.affiliationBoard}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         StatusPillBadge(verificationBadgeLabel(vStatus, strings), verificationBadgeTone(vStatus))
                     }
@@ -763,11 +780,14 @@ private fun SuperAdminSchoolsTab(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 ) {
+                    Text("Type: ${sc.institutionType} • Institution Code: ${sc.institutionCode.ifBlank { sc.joinCode }}")
                     Text("Owner: ${sc.ownerName.ifBlank { sc.principalName }} (${sc.ownerEmail.ifBlank { sc.contactEmail }})")
-                    Text("Principal: ${sc.principalName}")
+                    Text("Principal / Director: ${sc.principalName} • Authorized Admin: ${sc.authorizedAdminName.ifBlank { sc.principalName }}")
                     Text("Phone: ${sc.contactPhone} • Email: ${sc.contactEmail}")
+                    if (sc.website.isNotBlank()) Text("Website: ${sc.website}")
                     Text("Address: ${sc.address}, ${sc.district}, ${sc.state} - ${sc.pinCode}")
                     Text("Reg #: ${sc.registrationNumber} • Board: ${sc.affiliationBoard} • Strength: ${sc.studentStrength}")
+                    if (sc.recognitionDetails.isNotBlank()) Text("Recognition: ${sc.recognitionDetails}")
                     Text("Document: ${sc.verificationDocName}")
                     Text("Registered On: ${formatTimestampShort(sc.createdAt?.seconds)}")
                     Text("Subscription: ${sc.subscriptionPlan} • ${sc.billingCycle} • ${formatInr(sc.monthlyPriceInr)}/mo (${sc.subscriptionStatus})")
@@ -864,12 +884,12 @@ private fun SuperAdminVerificationTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(school.schoolName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("${school.schoolName} (${school.institutionType})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text("Reg: ${school.registrationNumber} • ${school.affiliationBoard} • ${school.district}, ${school.state}", style = MaterialTheme.typography.bodySmall)
                         }
                         StatusPillBadge(verificationBadgeLabel(vStatus, strings), verificationBadgeTone(vStatus))
                     }
-                    Text("Principal: ${school.principalName} • Contact: ${school.contactPhone} • ${school.contactEmail}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Principal: ${school.principalName} • Admin: ${school.authorizedAdminName.ifBlank { school.principalName }} • ${school.contactPhone} • ${school.contactEmail}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (!school.reviewNotes.isNullOrBlank()) {
                         Text("${strings.internalReviewNotes}: ${school.reviewNotes}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }

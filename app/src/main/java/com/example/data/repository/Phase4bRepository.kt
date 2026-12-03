@@ -548,38 +548,65 @@ class Phase4bRepository(
                 val inviteRef = sDocRef.collection("account_invites").document(genId)
                 val entityCol = if (cleanRole == "TEACHER") "teachers" else "students"
                 val entityRef = sDocRef.collection(entityCol).document(entityId)
+                val existingClaimSnap = tx.get(claimRef)
+                val existingInviteSnap = tx.get(inviteRef)
 
-                tx.set(
-                    claimRef,
-                    mapOf(
-                        "generatedId" to genId,
-                        "schoolId" to school.id,
-                        "schoolOwnerId" to school.ownerId,
-                        "role" to cleanRole,
-                        "entityId" to entityId,
-                        "activationCodeHash" to claimHash,
-                        "activationStatus" to "INVITED",
-                        "claimedUid" to null,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                if (existingClaimSnap.exists()) {
+                    tx.update(
+                        claimRef,
+                        mapOf(
+                            "activationCodeHash" to claimHash,
+                            "activationStatus" to "INVITED",
+                            "claimedUid" to null,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
-                tx.set(
-                    inviteRef,
-                    mapOf(
-                        "generatedId" to genId,
-                        "schoolId" to school.id,
-                        "schoolOwnerId" to school.ownerId,
-                        "role" to cleanRole,
-                        "entityId" to entityId,
-                        "fullName" to fullName.trim().take(80),
-                        "activationCode" to activationCode,
-                        "activationStatus" to "INVITED",
-                        "claimedUid" to null,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
+                } else {
+                    tx.set(
+                        claimRef,
+                        mapOf(
+                            "generatedId" to genId,
+                            "schoolId" to school.id,
+                            "schoolOwnerId" to school.ownerId,
+                            "role" to cleanRole,
+                            "entityId" to entityId,
+                            "activationCodeHash" to claimHash,
+                            "activationStatus" to "INVITED",
+                            "claimedUid" to null,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
-                )
+                }
+                if (existingInviteSnap.exists()) {
+                    tx.update(
+                        inviteRef,
+                        mapOf(
+                            "fullName" to fullName.trim().take(80),
+                            "activationCode" to activationCode,
+                            "activationStatus" to "INVITED",
+                            "claimedUid" to null,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    tx.set(
+                        inviteRef,
+                        mapOf(
+                            "generatedId" to genId,
+                            "schoolId" to school.id,
+                            "schoolOwnerId" to school.ownerId,
+                            "role" to cleanRole,
+                            "entityId" to entityId,
+                            "fullName" to fullName.trim().take(80),
+                            "activationCode" to activationCode,
+                            "activationStatus" to "INVITED",
+                            "claimedUid" to null,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
                 tx.update(
                     entityRef,
                     mapOf(
@@ -959,22 +986,33 @@ class Phase4bRepository(
             val uid = requireUserId()
             require(submissionNote.trim().isNotEmpty()) { "Please enter your assignment response or notes." }
             val accessible = (listOf(school.ownerId, uid, assignment.teacherUid) + student.parentUids).distinct().take(50)
-            docRef.set(
-                mapOf(
-                    "schoolId" to school.id,
-                    "schoolOwnerId" to school.ownerId,
-                    "accessibleUids" to accessible,
-                    "assignmentId" to assignment.id,
-                    "studentId" to student.id,
-                    "studentUid" to uid,
-                    "studentName" to student.fullName,
+            val existingSub = docRef.get().await()
+            if (existingSub.exists()) {
+                val updates = mutableMapOf<String, Any>(
                     "submissionNote" to submissionNote.trim(),
-                    "attachmentName" to attachmentName?.trim()?.takeIf { it.isNotBlank() },
-                    "status" to "SUBMITTED",
-                    "createdAt" to FieldValue.serverTimestamp(),
+                    "status" to "RESUBMITTED",
                     "updatedAt" to FieldValue.serverTimestamp()
-                ).filterValues { it != null } as Map<String, Any>
-            ).await()
+                )
+                attachmentName?.trim()?.takeIf { it.isNotBlank() }?.let { updates["attachmentName"] = it }
+                docRef.update(updates).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "schoolId" to school.id,
+                        "schoolOwnerId" to school.ownerId,
+                        "accessibleUids" to accessible,
+                        "assignmentId" to assignment.id,
+                        "studentId" to student.id,
+                        "studentUid" to uid,
+                        "studentName" to student.fullName,
+                        "submissionNote" to submissionNote.trim(),
+                        "attachmentName" to attachmentName?.trim()?.takeIf { it.isNotBlank() },
+                        "status" to "SUBMITTED",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ).filterValues { it != null } as Map<String, Any>
+                ).await()
+            }
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -1276,16 +1314,17 @@ class Phase4bRepository(
                 staffAccessibleUids(school, uid)
             }
             val cleanId = dedupId.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(120)
+            val safeSender = (auth.currentUser?.displayName?.trim()?.takeIf { it.length >= 2 } ?: "EduNex Campus").take(80)
             schoolDoc(school.id).collection("notifications").document(cleanId).set(
                 mapOf(
                     "schoolId" to school.id,
                     "schoolOwnerId" to school.ownerId,
                     "accessibleUids" to accessible,
-                    "title" to title.take(120),
+                    "title" to title.take(100),
                     "message" to message.take(500),
                     "category" to category.name,
                     "targetRole" to targetRole,
-                    "senderName" to (auth.currentUser?.displayName ?: "EduNex Campus"),
+                    "senderName" to safeSender,
                     "targetUids" to targetUids,
                     "dedupKey" to cleanId,
                     "readByUids" to emptyList<String>(),

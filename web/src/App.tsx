@@ -49,9 +49,7 @@ import {
   promoteStudentsBatch,
   publishNotification,
   recordFeePaymentAndIssueReceipt,
-  registerSchool,
   resolveSuperAdminAccess,
-  resubmitVerificationDoc,
   saveAcademicYear,
   saveBatchStudentAttendance,
   saveClassSection,
@@ -78,14 +76,41 @@ import {
   uploadPersonDocument,
   verifyAndMarkFeePaid,
 } from "./services/edunexService";
+import {
+  claimGeneratedAccountWithId,
+  gradeHomeworkSubmission,
+  issueGeneratedIdInvite,
+  observePhase4bSubcollection,
+  registerInstitutionWithGuard,
+  resubmitInstitutionApplication,
+  saveCalendarEvent,
+  saveCourseProgram,
+  saveDepartment,
+  saveExamResult,
+  saveExamSchedule,
+  saveHomeworkAssignment,
+  saveSemesterTerm,
+  saveTimetableEntry,
+  sendTeacherParentMessage,
+  submitHomeworkWork,
+  toggleMemberActivationStatus,
+} from "./services/phase4bService";
 import type {
+  AcademicCalendarEvent,
   AcademicYear,
+  AccountInviteRecord,
+  AssignmentSubmission,
   AttendanceRecord,
   AuditLog,
   ClassSection,
+  CourseProgram,
+  DepartmentItem,
+  ExamResult,
+  ExamSchedule,
   FeePaymentRecord,
   FeeRecord,
   FeeStructure,
+  HomeworkAssignment,
   ParentStudentLink,
   PersonDocument,
   SavedSchoolTenant,
@@ -93,6 +118,7 @@ import type {
   SchoolClass,
   SchoolMembership,
   SchoolNotification,
+  SemesterTerm,
   StaffMember,
   Student,
   StudentEnrollment,
@@ -104,6 +130,8 @@ import type {
   SupportTicket,
   Teacher,
   TeacherAttendanceRecord,
+  TeacherMessage,
+  TimetableEntry,
   UserProfile,
   UserRole,
 } from "./types/edunex";
@@ -119,6 +147,7 @@ import { TeachersStaffPage } from "./pages/TeachersStaffPage";
 import { AcademicsPage } from "./pages/AcademicsPage";
 import { AttendancePage } from "./pages/AttendancePage";
 import { FeesPage } from "./pages/FeesPage";
+import { Phase4bPortalsPage } from "./pages/Phase4bPortalsPage";
 
 const SAVED_TENANTS_KEY = "edunex_saved_tenants_v1";
 
@@ -162,6 +191,18 @@ export interface AppSeedData {
   feeStructures?: FeeStructure[];
   fees?: FeeRecord[];
   feePayments?: FeePaymentRecord[];
+  members?: SchoolMembership[];
+  accountInvites?: AccountInviteRecord[];
+  departments?: DepartmentItem[];
+  courses?: CourseProgram[];
+  semesters?: SemesterTerm[];
+  homeworkAssignments?: HomeworkAssignment[];
+  assignmentSubmissions?: AssignmentSubmission[];
+  exams?: ExamSchedule[];
+  examResults?: ExamResult[];
+  timetable?: TimetableEntry[];
+  calendarEvents?: AcademicCalendarEvent[];
+  messages?: TeacherMessage[];
 }
 
 export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }) => {
@@ -184,7 +225,8 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
   const [plans, setPlans] = useState<SubscriptionPlanConfig[]>(testOverrides?.plans || []);
   const [mySchools, setMySchools] = useState<School[]>(testOverrides?.schools || []);
   const [allSchools, setAllSchools] = useState<School[]>(testOverrides?.schools || []);
-  const [members, setMembers] = useState<SchoolMembership[]>([]);
+  const [members, setMembers] = useState<SchoolMembership[]>(testOverrides?.members || []);
+  const [accountInvites, setAccountInvites] = useState<AccountInviteRecord[]>(testOverrides?.accountInvites || []);
   const [students, setStudents] = useState<Student[]>(testOverrides?.students || []);
   const [teachers, setTeachers] = useState<Teacher[]>(testOverrides?.teachers || []);
   const [staff, setStaff] = useState<StaffMember[]>(testOverrides?.staff || []);
@@ -192,6 +234,22 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
   const [sections, setSections] = useState<ClassSection[]>(testOverrides?.sections || []);
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>(testOverrides?.academicYears || []);
   const [subjects, setSubjects] = useState<SubjectItem[]>(testOverrides?.subjects || []);
+  const [departments, setDepartments] = useState<DepartmentItem[]>(testOverrides?.departments || []);
+  const [courses, setCourses] = useState<CourseProgram[]>(testOverrides?.courses || []);
+  const [semesters, setSemesters] = useState<SemesterTerm[]>(testOverrides?.semesters || []);
+  const [homeworkAssignments, setHomeworkAssignments] = useState<HomeworkAssignment[]>(
+    testOverrides?.homeworkAssignments || []
+  );
+  const [assignmentSubmissions, setAssignmentSubmissions] = useState<AssignmentSubmission[]>(
+    testOverrides?.assignmentSubmissions || []
+  );
+  const [exams, setExams] = useState<ExamSchedule[]>(testOverrides?.exams || []);
+  const [examResults, setExamResults] = useState<ExamResult[]>(testOverrides?.examResults || []);
+  const [timetable, setTimetable] = useState<TimetableEntry[]>(testOverrides?.timetable || []);
+  const [calendarEvents, setCalendarEvents] = useState<AcademicCalendarEvent[]>(
+    testOverrides?.calendarEvents || []
+  );
+  const [messages, setMessages] = useState<TeacherMessage[]>(testOverrides?.messages || []);
   const [enrollments, setEnrollments] = useState<StudentEnrollment[]>([]);
   const [parentLinks, setParentLinks] = useState<ParentStudentLink[]>([]);
   const [medicalNotes, setMedicalNotes] = useState<StudentMedicalNote[]>([]);
@@ -326,7 +384,9 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
   const activeRole: UserRole = useMemo(() => {
     if (testOverrides?.activeRole) return testOverrides.activeRole;
     if (isSuperAdmin) return "SUPER_ADMIN";
-    if (activeSchool && authUser && activeSchool.ownerId === authUser.uid) return "SCHOOL_OWNER";
+    if (activeSchool && authUser && activeSchool.ownerId === authUser.uid) {
+      return activeSchool.institutionType === "COLLEGE" ? "COLLEGE_ADMIN" : "SCHOOL_OWNER";
+    }
     const myMembership = authUser ? members.find((m) => m.memberUid === authUser.uid) : undefined;
     if (myMembership?.role) return myMembership.role;
     return profile?.activeRole || "TEACHER";
@@ -338,7 +398,7 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
     const db = clients.db;
     const sid = activeSchool.id;
     const uid = authUser.uid;
-    const isLeadership = ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL"].includes(activeRole);
+    const isLeadership = ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "COLLEGE_ADMIN", "PRINCIPAL"].includes(activeRole);
     const isFinanceOrLeadership = isLeadership || activeRole === "ACCOUNTANT";
     const isParent = activeRole === "PARENT";
     const isStudent = activeRole === "STUDENT";
@@ -490,17 +550,78 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
       unsubs.push(
         observeSchoolSubcollection<StudentMedicalNote>(db, sid, "student_medical_notes", uid, {}, setMedicalNotes, () => {})
       );
+      unsubs.push(
+        observePhase4bSubcollection<AccountInviteRecord>(
+          db,
+          sid,
+          "account_invites",
+          uid,
+          activeRole,
+          setAccountInvites,
+          () => {}
+        )
+      );
     } else {
       setMedicalNotes([]);
+      setAccountInvites([]);
     }
+    unsubs.push(
+      observePhase4bSubcollection<DepartmentItem>(db, sid, "departments", uid, activeRole, setDepartments, () => {}),
+      observePhase4bSubcollection<CourseProgram>(db, sid, "courses", uid, activeRole, setCourses, () => {}),
+      observePhase4bSubcollection<SemesterTerm>(db, sid, "semesters", uid, activeRole, setSemesters, () => {}),
+      observePhase4bSubcollection<HomeworkAssignment>(
+        db,
+        sid,
+        "homework_assignments",
+        uid,
+        activeRole,
+        setHomeworkAssignments,
+        () => {}
+      ),
+      observePhase4bSubcollection<AssignmentSubmission>(
+        db,
+        sid,
+        "assignment_submissions",
+        uid,
+        activeRole,
+        setAssignmentSubmissions,
+        () => {}
+      ),
+      observePhase4bSubcollection<ExamSchedule>(db, sid, "exams", uid, activeRole, setExams, () => {}),
+      observePhase4bSubcollection<ExamResult>(db, sid, "exam_results", uid, activeRole, setExamResults, () => {}),
+      observePhase4bSubcollection<TimetableEntry>(db, sid, "timetable_entries", uid, activeRole, setTimetable, () => {}),
+      observePhase4bSubcollection<AcademicCalendarEvent>(
+        db,
+        sid,
+        "academic_calendar",
+        uid,
+        activeRole,
+        setCalendarEvents,
+        () => {}
+      ),
+      observePhase4bSubcollection<TeacherMessage>(
+        db,
+        sid,
+        "teacher_messages",
+        uid,
+        activeRole,
+        setMessages,
+        () => {}
+      )
+    );
     return () => unsubs.forEach((u) => u());
   }, [clients, authUser, activeSchool, activeRole, isSuperAdmin]);
 
   useEffect(() => {
     if (!clients || !authUser || !activeSchool || fees.length === 0) return;
-    const isFinanceOrLeadership = ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL", "ACCOUNTANT"].includes(
-      activeRole
-    );
+    const isFinanceOrLeadership = [
+      "SUPER_ADMIN",
+      "SCHOOL_OWNER",
+      "SCHOOL_ADMIN",
+      "COLLEGE_ADMIN",
+      "PRINCIPAL",
+      "ACCOUNTANT",
+    ].includes(activeRole);
     if (!isFinanceOrLeadership && !isSuperAdmin) return;
     const today = new Date().toISOString().slice(0, 10);
     const syncKey = `${activeSchool.id}_${today}`;
@@ -550,6 +671,7 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
     setMySchools([]);
     setAllSchools([]);
     setMembers([]);
+    setAccountInvites([]);
     setStudents([]);
     setTeachers([]);
     setStaff([]);
@@ -557,6 +679,16 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
     setSections([]);
     setAcademicYears([]);
     setSubjects([]);
+    setDepartments([]);
+    setCourses([]);
+    setSemesters([]);
+    setHomeworkAssignments([]);
+    setAssignmentSubmissions([]);
+    setExams([]);
+    setExamResults([]);
+    setTimetable([]);
+    setCalendarEvents([]);
+    setMessages([]);
     setEnrollments([]);
     setParentLinks([]);
     setMedicalNotes([]);
@@ -645,6 +777,27 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
             setBusy(false);
           }
         }}
+        onClaimGeneratedId={async ({ generatedId, activationCode }) => {
+          if (!clients || !authUser) return;
+          setBusy(true);
+          setError(null);
+          try {
+            const res = await claimGeneratedAccountWithId(clients.db, authUser, generatedId, activationCode);
+            saveTenantShortcut({
+              schoolId: res.schoolId,
+              schoolName: res.schoolName,
+              joinCode: res.generatedId,
+              roleName: res.role,
+              credentialId: res.generatedId,
+            });
+            setSavedTenants(loadSavedTenants());
+            navigate("/dashboard");
+          } catch (e) {
+            setError((e as Error).message);
+          } finally {
+            setBusy(false);
+          }
+        }}
         onSelectSchool={async (s) => {
           if (clients && authUser) {
             await updateUserWorkspace(clients.db, authUser, {
@@ -671,14 +824,14 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
           if (!clients || !authUser) return;
           setBusy(true);
           try {
-            await registerSchool(clients.db, authUser, input);
+            await registerInstitutionWithGuard(clients.db, authUser, input);
           } finally {
             setBusy(false);
           }
         }}
-        onResubmitDoc={async (s, docName) => {
+        onResubmitApplication={async (s, input) => {
           if (!clients || !authUser) return;
-          await resubmitVerificationDoc(clients.db, authUser, s, docName);
+          await resubmitInstitutionApplication(clients.db, s, input);
         }}
       />
     );
@@ -816,6 +969,30 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
             const stu = students.find((s) => s.id === lnk.studentId);
             await updateParentLinkStatus(clients.db, authUser, activeSchool, lnk, stu, status);
           }}
+          teachers={teachers}
+          accountInvites={accountInvites}
+          onIssueInvite={async (stu) => {
+            if (!clients || !activeSchool) return null;
+            return issueGeneratedIdInvite(
+              clients.db,
+              activeSchool,
+              "STUDENT",
+              stu.id,
+              stu.fullName,
+              stu.generatedId || undefined
+            );
+          }}
+          onToggleActivation={async (stu, activate) => {
+            if (!clients || !activeSchool || !stu.generatedId) return;
+            await toggleMemberActivationStatus(
+              clients.db,
+              activeSchool.id,
+              "STUDENT",
+              stu.id,
+              stu.generatedId,
+              activate
+            );
+          }}
         />
       );
     }
@@ -852,6 +1029,30 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
             if (!clients || !activeSchool) return;
             await archiveOrRestoreStaff(clients.db, activeSchool, st, archive);
           }}
+          students={students}
+          accountInvites={accountInvites}
+          onIssueTeacherInvite={async (tc) => {
+            if (!clients || !activeSchool) return null;
+            return issueGeneratedIdInvite(
+              clients.db,
+              activeSchool,
+              "TEACHER",
+              tc.id,
+              tc.fullName,
+              tc.generatedId || undefined
+            );
+          }}
+          onToggleTeacherActivation={async (tc, activate) => {
+            if (!clients || !activeSchool || !tc.generatedId) return;
+            await toggleMemberActivationStatus(
+              clients.db,
+              activeSchool.id,
+              "TEACHER",
+              tc.id,
+              tc.generatedId,
+              activate
+            );
+          }}
         />
       );
     }
@@ -860,6 +1061,7 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
       return (
         <AcademicsPage
           lang={lang}
+          school={activeSchool}
           activeRole={activeRole}
           classes={classes}
           sections={sections}
@@ -901,6 +1103,21 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
           onPromoteStudents={async (picked, yr, cid, cname, sid, sname) => {
             if (!clients || !authUser || !activeSchool) return 0;
             return promoteStudentsBatch(clients.db, authUser, activeSchool, picked, enrollments, yr, cid, cname, sid, sname);
+          }}
+          departments={departments}
+          courses={courses}
+          semesters={semesters}
+          onSaveDepartment={async (name, code, hodName) => {
+            if (!clients || !activeSchool) return;
+            await saveDepartment(clients.db, activeSchool, name, code, hodName);
+          }}
+          onSaveCourse={async (dept, name, code, durationSemesters) => {
+            if (!clients || !activeSchool) return;
+            await saveCourseProgram(clients.db, activeSchool, dept, name, code, durationSemesters);
+          }}
+          onSaveSemester={async (course, name, semesterNumber, academicYear) => {
+            if (!clients || !activeSchool) return;
+            await saveSemesterTerm(clients.db, activeSchool, course, name, semesterNumber, academicYear);
           }}
         />
       );
@@ -963,6 +1180,73 @@ export const App: React.FC<{ testOverrides?: AppSeedData }> = ({ testOverrides }
           onSubmitParentPaymentRef={async (fee, method, ref) => {
             if (!clients || !activeSchool) return;
             await submitParentPaymentReference(clients.db, activeSchool, fee, method, ref, authUser);
+          }}
+        />
+      );
+    }
+
+    const portalRouteMap: Record<
+      string,
+      Parameters<typeof Phase4bPortalsPage>[0]["section"]
+    > = {
+      "/dashboard/homework": "HOMEWORK",
+      "/dashboard/examinations": "EXAMINATIONS",
+      "/dashboard/timetable": "TIMETABLE",
+      "/dashboard/calendar": "CALENDAR",
+      "/dashboard/messages": "MESSAGES",
+    };
+    const portalSection = portalRouteMap[route];
+    if (portalSection) {
+      return (
+        <Phase4bPortalsPage
+          section={portalSection}
+          lang={lang}
+          school={activeSchool}
+          activeRole={activeRole}
+          currentUid={testOverrides?.userUid || authUser?.uid || ""}
+          students={students}
+          members={members}
+          homeworkAssignments={homeworkAssignments}
+          assignmentSubmissions={assignmentSubmissions}
+          exams={exams}
+          examResults={examResults}
+          timetable={timetable}
+          calendarEvents={calendarEvents}
+          messages={messages}
+          onSaveHomework={async (input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveHomeworkAssignment(clients.db, authUser, activeSchool, input, students);
+          }}
+          onSubmitHomework={async (assignment, stu, note, att) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await submitHomeworkWork(clients.db, authUser, activeSchool, assignment, stu, note, att);
+          }}
+          onGradeSubmission={async (submissionId, marks, feedback) => {
+            if (!clients || !activeSchool) return;
+            await gradeHomeworkSubmission(clients.db, activeSchool.id, submissionId, marks, feedback);
+          }}
+          onSaveExamSchedule={async (input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveExamSchedule(clients.db, authUser, activeSchool, input, students);
+          }}
+          onSaveExamResult={async (exam, stu, marks, remarks) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveExamResult(clients.db, authUser, activeSchool, exam, stu, marks, remarks);
+          }}
+          onSaveTimetableEntry={async (input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveTimetableEntry(clients.db, authUser, activeSchool, input);
+          }}
+          onSaveCalendarEvent={async (input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await saveCalendarEvent(clients.db, authUser, activeSchool, input);
+          }}
+          onSendMessage={async (input) => {
+            if (!clients || !authUser || !activeSchool) return;
+            await sendTeacherParentMessage(clients.db, authUser, activeSchool, {
+              senderRole: activeRole,
+              ...input,
+            });
           }}
         />
       );

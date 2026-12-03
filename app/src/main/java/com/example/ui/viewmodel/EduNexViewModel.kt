@@ -204,6 +204,65 @@ class EduNexViewModel(
             initialValue = UiState.Loading
         )
 
+    val mySchoolsState: StateFlow<UiState<List<School>>> =
+        repository.observeMySchools(currentUserId)
+            .toUiStateFlow("Failed to load schools")
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
+    val platformSchoolsState: StateFlow<UiState<List<School>>> =
+        isSuperAdminVerified.flatMapLatest { isSuper ->
+            if (isSuper) {
+                repository.observeAllSchoolsForSuperAdmin(currentUserId)
+                    .toUiStateFlow("Failed to load platform schools")
+            } else {
+                mySchoolsState
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val activeSchool: StateFlow<School?> =
+        combine(userProfileState, mySchoolsState, platformSchoolsState) { profileState, mySchools, platformSchools ->
+            val profile = (profileState as? UiState.Success)?.data
+            val mine = (mySchools as? UiState.Success)?.data.orEmpty()
+            val all = (platformSchools as? UiState.Success)?.data.orEmpty()
+            val targetId = profile?.activeSchoolId
+            mine.firstOrNull { it.id == targetId }
+                ?: all.firstOrNull { it.id == targetId }
+                ?: mine.firstOrNull()
+                ?: all.firstOrNull()
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    private val activeSchoolKeyFlow: Flow<Pair<String, String>?> =
+        activeSchool.map { school ->
+            if (school == null || school.id.isBlank()) null else school.id to school.schoolOwnerIdOrOwner()
+        }.distinctUntilChanged()
+
+    private fun School.schoolOwnerIdOrOwner(): String = ownerId
+
+    private val activeSchoolIdFlow: Flow<String?> =
+        activeSchool.map { it?.id }.distinctUntilChanged()
+
+    private val activeRoleFlow: Flow<UserRole> =
+        combine(userProfileState, isSuperAdminVerified) { state, isSuper ->
+            val raw = (state as? UiState.Success)?.data?.activeRole
+            val parsed = UserRole.fromRaw(raw)
+            if (parsed == UserRole.SUPER_ADMIN && !isSuper) UserRole.SCHOOL_OWNER else parsed
+        }.distinctUntilChanged()
+
+    private val schoolAndRoleFlow: Flow<Pair<String?, UserRole>> =
+        combine(activeSchoolIdFlow, activeRoleFlow) { id, role -> id to role }.distinctUntilChanged()
+
     // ==================== PHASE 4B STATE FLOWS ====================
 
     val accountInvitesState: StateFlow<UiState<List<AccountInviteRecord>>> =
@@ -277,65 +336,6 @@ class EduNexViewModel(
             else phase4bRepo.observeMessages(schoolId, currentUserId, Phase3Permissions.canManageStudents(role))
                 .toUiStateFlow("Failed to load messages")
         }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), initialValue = UiState.Loading)
-
-    val mySchoolsState: StateFlow<UiState<List<School>>> =
-        repository.observeMySchools(currentUserId)
-            .toUiStateFlow("Failed to load schools")
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = UiState.Loading
-            )
-
-    val platformSchoolsState: StateFlow<UiState<List<School>>> =
-        isSuperAdminVerified.flatMapLatest { isSuper ->
-            if (isSuper) {
-                repository.observeAllSchoolsForSuperAdmin(currentUserId)
-                    .toUiStateFlow("Failed to load platform schools")
-            } else {
-                mySchoolsState
-            }
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
-
-    val activeSchool: StateFlow<School?> =
-        combine(userProfileState, mySchoolsState, platformSchoolsState) { profileState, mySchools, platformSchools ->
-            val profile = (profileState as? UiState.Success)?.data
-            val mine = (mySchools as? UiState.Success)?.data.orEmpty()
-            val all = (platformSchools as? UiState.Success)?.data.orEmpty()
-            val targetId = profile?.activeSchoolId
-            mine.firstOrNull { it.id == targetId }
-                ?: all.firstOrNull { it.id == targetId }
-                ?: mine.firstOrNull()
-                ?: all.firstOrNull()
-        }.stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = null
-        )
-
-    private val activeSchoolKeyFlow: Flow<Pair<String, String>?> =
-        activeSchool.map { school ->
-            if (school == null || school.id.isBlank()) null else school.id to school.schoolOwnerIdOrOwner()
-        }.distinctUntilChanged()
-
-    private fun School.schoolOwnerIdOrOwner(): String = ownerId
-
-    private val activeSchoolIdFlow: Flow<String?> =
-        activeSchool.map { it?.id }.distinctUntilChanged()
-
-    private val activeRoleFlow: Flow<UserRole> =
-        combine(userProfileState, isSuperAdminVerified) { state, isSuper ->
-            val raw = (state as? UiState.Success)?.data?.activeRole
-            val parsed = UserRole.fromRaw(raw)
-            if (parsed == UserRole.SUPER_ADMIN && !isSuper) UserRole.SCHOOL_OWNER else parsed
-        }.distinctUntilChanged()
-
-    private val schoolAndRoleFlow: Flow<Pair<String?, UserRole>> =
-        combine(activeSchoolIdFlow, activeRoleFlow) { id, role -> id to role }.distinctUntilChanged()
 
     val schoolMembersState: StateFlow<UiState<List<SchoolMembership>>> =
         combine(activeSchoolKeyFlow, isSuperAdminVerified) { pair, isSuper -> pair to isSuper }

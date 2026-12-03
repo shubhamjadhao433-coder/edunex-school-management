@@ -99,7 +99,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               style={{ background: "rgba(255,255,255,0.14)", color: "#ffffff", borderColor: "rgba(255,255,255,0.35)" }}
               onClick={() => navigate("/register")}
             >
-              {t(lang, "registerSchool")}
+              {t(lang, "registerSchool")} / {t(lang, "registerCollege")}
             </button>
           </div>
         </div>

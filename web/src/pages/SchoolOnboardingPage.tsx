@@ -1,7 +1,7 @@
 import React, { useState } from "react";
-import { ArrowLeft, Building2, CheckCircle2, FileUp } from "lucide-react";
+import { ArrowLeft, Building2, CheckCircle2, FileUp, GraduationCap } from "lucide-react";
 import { t, type AppLang } from "../i18n/strings";
-import type { BillingCycle, School, SubscriptionPlanConfig } from "../types/edunex";
+import type { BillingCycle, InstitutionType, School, SubscriptionPlanConfig } from "../types/edunex";
 
 interface SchoolOnboardingPageProps {
   lang: AppLang;
@@ -10,11 +10,16 @@ interface SchoolOnboardingPageProps {
   plans: SubscriptionPlanConfig[];
   mySchools: School[];
   busy: boolean;
+  initialInstitutionType?: InstitutionType;
   onRegisterSchool: (input: {
+    institutionType: InstitutionType;
     schoolName: string;
     schoolType: string;
     registrationNumber: string;
     affiliationBoard: string;
+    recognitionDetails: string;
+    authorizedAdminName: string;
+    website: string;
     studentStrength: number;
     address: string;
     district: string;
@@ -29,7 +34,24 @@ interface SchoolOnboardingPageProps {
     selectedPlan: SubscriptionPlanConfig | null;
     billingCycle: BillingCycle;
   }) => Promise<void>;
-  onResubmitDoc: (school: School, docName: string) => Promise<void>;
+  onResubmitApplication: (
+    school: School,
+    input: {
+      schoolName: string;
+      affiliationBoard: string;
+      recognitionDetails: string;
+      authorizedAdminName: string;
+      website: string;
+      address: string;
+      district: string;
+      state: string;
+      pinCode: string;
+      principalName: string;
+      contactPhone: string;
+      contactEmail: string;
+      verificationDocName: string;
+    }
+  ) => Promise<void>;
 }
 
 export const SchoolOnboardingPage: React.FC<SchoolOnboardingPageProps> = ({
@@ -39,13 +61,18 @@ export const SchoolOnboardingPage: React.FC<SchoolOnboardingPageProps> = ({
   plans,
   mySchools,
   busy,
+  initialInstitutionType = "SCHOOL",
   onRegisterSchool,
-  onResubmitDoc,
+  onResubmitApplication,
 }) => {
+  const [institutionType, setInstitutionType] = useState<InstitutionType>(initialInstitutionType);
   const [schoolName, setSchoolName] = useState("");
-  const [schoolType, setSchoolType] = useState("K-12");
+  const [schoolType, setSchoolType] = useState(initialInstitutionType === "COLLEGE" ? "Degree College" : "K-12");
   const [registrationNumber, setRegistrationNumber] = useState("");
-  const [affiliationBoard, setAffiliationBoard] = useState("CBSE");
+  const [affiliationBoard, setAffiliationBoard] = useState(initialInstitutionType === "COLLEGE" ? "UGC / University" : "CBSE");
+  const [recognitionDetails, setRecognitionDetails] = useState("");
+  const [authorizedAdminName, setAuthorizedAdminName] = useState("");
+  const [website, setWebsite] = useState("");
   const [studentStrength, setStudentStrength] = useState("500");
   const [address, setAddress] = useState("");
   const [district, setDistrict] = useState("");
@@ -60,7 +87,20 @@ export const SchoolOnboardingPage: React.FC<SchoolOnboardingPageProps> = ({
   const [selectedPlanId, setSelectedPlanId] = useState<string>(plans[0]?.id || "");
   const [dpdpConsent, setDpdpConsent] = useState(true);
   const [err, setErr] = useState<string | null>(null);
-  const [resubmitNames, setResubmitNames] = useState<Record<string, string>>({});
+  const [resubmitDrafts, setResubmitDrafts] = useState<
+    Record<string, { schoolName: string; affiliationBoard: string; recognitionDetails: string; authorizedAdminName: string; docName: string }>
+  >({});
+
+  const switchInstitutionType = (next: InstitutionType) => {
+    setInstitutionType(next);
+    if (next === "COLLEGE") {
+      setSchoolType("Degree College");
+      setAffiliationBoard("UGC / University");
+    } else {
+      setSchoolType("K-12");
+      setAffiliationBoard("CBSE");
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,7 +110,7 @@ export const SchoolOnboardingPage: React.FC<SchoolOnboardingPageProps> = ({
       return;
     }
     if (schoolName.trim().length < 2 || registrationNumber.trim().length < 2 || principalName.trim().length < 2) {
-      setErr(lang === "hi" ? "सभी अनिवार्य फ़ील्ड भरें।" : "Fill all required school and principal details.");
+      setErr(lang === "hi" ? "सभी अनिवार्य फ़ील्ड भरें।" : "Fill all required institution and principal/head details.");
       return;
     }
     if (!dpdpConsent) {
@@ -80,10 +120,14 @@ export const SchoolOnboardingPage: React.FC<SchoolOnboardingPageProps> = ({
     try {
       const plan = plans.find((p) => p.id === selectedPlanId) || plans[0] || null;
       await onRegisterSchool({
+        institutionType,
         schoolName,
         schoolType,
         registrationNumber,
         affiliationBoard,
+        recognitionDetails,
+        authorizedAdminName: authorizedAdminName || principalName,
+        website,
         studentStrength: Number.parseInt(studentStrength || "100", 10) || 100,
         address,
         district,
@@ -122,71 +166,164 @@ export const SchoolOnboardingPage: React.FC<SchoolOnboardingPageProps> = ({
       {mySchools.length > 0 && (
         <div className="card">
           <h3 style={{ marginTop: 0 }}>
-            {lang === "hi" ? "आपके पंजीकृत स्कूल व सत्यापन स्थिति" : "Application Tracking & Verification Status"}
+            {lang === "hi" ? "पंजीकृत संस्थान व सत्यापन स्थिति" : "Application Tracking & Verification Status"}
           </h3>
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            {mySchools.map((s) => (
-              <div
-                key={s.id}
-                style={{ padding: 12, borderRadius: 10, border: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 8 }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
-                  <strong>{s.schoolName}</strong>
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <span className="badge badge-primary">{s.joinCode}</span>
-                    <span className="badge badge-warn">{s.verificationStatus}</span>
-                    <span className="badge badge-success">{s.subscriptionStatus}</span>
+            {mySchools.map((s) => {
+              const draft = resubmitDrafts[s.id] || {
+                schoolName: s.schoolName,
+                affiliationBoard: s.affiliationBoard,
+                recognitionDetails: s.recognitionDetails || "",
+                authorizedAdminName: s.authorizedAdminName || s.principalName,
+                docName: s.verificationDocName,
+              };
+              const canResubmit = s.verificationStatus === "MORE_INFO_REQUIRED" || s.verificationStatus === "REJECTED";
+              return (
+                <div
+                  key={s.id}
+                  style={{ padding: 12, borderRadius: 10, border: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 8 }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                    <div>
+                      <strong>{s.schoolName}</strong>{" "}
+                      <span className="badge">{s.institutionType || "SCHOOL"}</span>
+                    </div>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <span className="badge badge-primary">{s.institutionCode || s.joinCode}</span>
+                      <span className="badge badge-warn">{s.verificationStatus}</span>
+                      <span className="badge badge-success">{s.subscriptionStatus}</span>
+                    </div>
                   </div>
+                  {s.infoRequestMessage && (
+                    <div style={{ fontSize: 13, color: "var(--secondary)" }}>
+                      Admin Request: {s.infoRequestMessage}
+                    </div>
+                  )}
+                  {s.rejectionReason && (
+                    <div style={{ fontSize: 13, color: "var(--danger)" }}>Rejection Reason: {s.rejectionReason}</div>
+                  )}
+                  {canResubmit && (
+                    <div className="grid-2" style={{ gap: 8, marginTop: 4 }}>
+                      <input
+                        className="input"
+                        placeholder="Institution Name"
+                        value={draft.schoolName}
+                        onChange={(e) =>
+                          setResubmitDrafts((p) => ({ ...p, [s.id]: { ...draft, schoolName: e.target.value } }))
+                        }
+                      />
+                      <input
+                        className="input"
+                        placeholder="Board / University"
+                        value={draft.affiliationBoard}
+                        onChange={(e) =>
+                          setResubmitDrafts((p) => ({ ...p, [s.id]: { ...draft, affiliationBoard: e.target.value } }))
+                        }
+                      />
+                      <input
+                        className="input"
+                        placeholder="Recognition Details"
+                        value={draft.recognitionDetails}
+                        onChange={(e) =>
+                          setResubmitDrafts((p) => ({ ...p, [s.id]: { ...draft, recognitionDetails: e.target.value } }))
+                        }
+                      />
+                      <input
+                        className="input"
+                        placeholder="Updated Verification Document"
+                        value={draft.docName}
+                        onChange={(e) =>
+                          setResubmitDrafts((p) => ({ ...p, [s.id]: { ...draft, docName: e.target.value } }))
+                        }
+                      />
+                      <div style={{ gridColumn: "1 / -1" }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={async () => {
+                            try {
+                              setErr(null);
+                              await onResubmitApplication(s, {
+                                schoolName: draft.schoolName,
+                                affiliationBoard: draft.affiliationBoard,
+                                recognitionDetails: draft.recognitionDetails,
+                                authorizedAdminName: draft.authorizedAdminName,
+                                website: s.website || "",
+                                address: s.address,
+                                district: s.district,
+                                state: s.state,
+                                pinCode: s.pinCode,
+                                principalName: s.principalName,
+                                contactPhone: s.contactPhone,
+                                contactEmail: s.contactEmail,
+                                verificationDocName: draft.docName || "updated_doc.pdf",
+                              });
+                            } catch (e3) {
+                              setErr((e3 as Error).message);
+                            }
+                          }}
+                        >
+                          <FileUp size={14} /> {lang === "hi" ? "आवेदन पुनः भेजें" : "Edit & Resubmit Application"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                {s.infoRequestMessage && (
-                  <div style={{ fontSize: 13, color: "var(--secondary)" }}>
-                    Admin Request: {s.infoRequestMessage}
-                  </div>
-                )}
-                {s.rejectionReason && (
-                  <div style={{ fontSize: 13, color: "var(--danger)" }}>Reason: {s.rejectionReason}</div>
-                )}
-                {s.verificationStatus === "MORE_INFO_REQUIRED" && (
-                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                    <input
-                      className="input"
-                      style={{ maxWidth: 320 }}
-                      placeholder="updated_registration_doc.pdf"
-                      value={resubmitNames[s.id] || ""}
-                      onChange={(e) => setResubmitNames((p) => ({ ...p, [s.id]: e.target.value }))}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => onResubmitDoc(s, resubmitNames[s.id] || "updated_doc.pdf")}
-                    >
-                      <FileUp size={14} /> {lang === "hi" ? "दस्तावेज़ पुनः भेजें" : "Resubmit Info"}
-                    </button>
-                  </div>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
 
       <div className="card">
-        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 14 }}>
-          <Building2 size={22} color="var(--primary)" />
-          <h2 style={{ margin: 0 }}>{t(lang, "registerSchool")}</h2>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            {institutionType === "COLLEGE" ? <GraduationCap size={22} color="var(--primary)" /> : <Building2 size={22} color="var(--primary)" />}
+            <h2 style={{ margin: 0 }}>
+              {institutionType === "COLLEGE" ? t(lang, "registerCollege") : t(lang, "registerSchool")}
+            </h2>
+          </div>
+          <div className="tabs" style={{ borderBottom: "none", paddingBottom: 0 }}>
+            <button
+              type="button"
+              className={`tab-btn ${institutionType === "SCHOOL" ? "active" : ""}`}
+              onClick={() => switchInstitutionType("SCHOOL")}
+            >
+              {t(lang, "registerSchool")}
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${institutionType === "COLLEGE" ? "active" : ""}`}
+              onClick={() => switchInstitutionType("COLLEGE")}
+            >
+              {t(lang, "registerCollege")}
+            </button>
+          </div>
         </div>
+
         <form onSubmit={handleSubmit} className="grid-2">
           <div className="field">
-            <label>School Name *</label>
+            <label>{institutionType === "COLLEGE" ? "College Name *" : "School Name *"}</label>
             <input className="input" required value={schoolName} onChange={(e) => setSchoolName(e.target.value)} />
           </div>
           <div className="field">
-            <label>School Type</label>
+            <label>{institutionType === "COLLEGE" ? "College Category" : "School Type"}</label>
             <select className="select" value={schoolType} onChange={(e) => setSchoolType(e.target.value)}>
-              <option value="K-12">K-12</option>
-              <option value="Primary">Primary</option>
-              <option value="Secondary">Secondary</option>
-              <option value="Junior College">Junior College</option>
+              {institutionType === "COLLEGE" ? (
+                <>
+                  <option value="Degree College">Degree College</option>
+                  <option value="Engineering / Poly">Engineering / Polytechnic</option>
+                  <option value="Junior College">Junior College</option>
+                  <option value="Autonomous Institute">Autonomous Institute</option>
+                </>
+              ) : (
+                <>
+                  <option value="K-12">K-12</option>
+                  <option value="Primary">Primary</option>
+                  <option value="Secondary">Secondary</option>
+                  <option value="Junior College">Junior College</option>
+                </>
+              )}
             </select>
           </div>
           <div className="field">
@@ -199,16 +336,29 @@ export const SchoolOnboardingPage: React.FC<SchoolOnboardingPageProps> = ({
             />
           </div>
           <div className="field">
-            <label>Affiliation Board</label>
-            <select className="select" value={affiliationBoard} onChange={(e) => setAffiliationBoard(e.target.value)}>
-              <option value="CBSE">CBSE</option>
-              <option value="ICSE">ICSE</option>
-              <option value="State Board">State Board</option>
-              <option value="IB">IB</option>
-            </select>
+            <label>{institutionType === "COLLEGE" ? "Affiliating University / UGC" : "Affiliation Board"}</label>
+            <input className="input" value={affiliationBoard} onChange={(e) => setAffiliationBoard(e.target.value)} />
           </div>
           <div className="field">
-            <label>Principal Name *</label>
+            <label>Recognition / Accreditation Details</label>
+            <input
+              className="input"
+              placeholder={institutionType === "COLLEGE" ? "NAAC A+ / AICTE Code" : "UDISE / State Govt Recognition No"}
+              value={recognitionDetails}
+              onChange={(e) => setRecognitionDetails(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label>Authorized Admin Name</label>
+            <input
+              className="input"
+              placeholder="Primary Admin / Registrar Name"
+              value={authorizedAdminName}
+              onChange={(e) => setAuthorizedAdminName(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label>{institutionType === "COLLEGE" ? "Principal / Director Name *" : "Principal Name *"}</label>
             <input className="input" required value={principalName} onChange={(e) => setPrincipalName(e.target.value)} />
           </div>
           <div className="field">
@@ -225,7 +375,7 @@ export const SchoolOnboardingPage: React.FC<SchoolOnboardingPageProps> = ({
             <input className="input" required value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} />
           </div>
           <div className="field">
-            <label>Contact Email *</label>
+            <label>Official Email *</label>
             <input
               type="email"
               className="input"
@@ -233,6 +383,14 @@ export const SchoolOnboardingPage: React.FC<SchoolOnboardingPageProps> = ({
               value={contactEmail}
               onChange={(e) => setContactEmail(e.target.value)}
             />
+          </div>
+          <div className="field">
+            <label>Website (Optional)</label>
+            <input className="input" placeholder="https://campus.edu.in" value={website} onChange={(e) => setWebsite(e.target.value)} />
+          </div>
+          <div className="field">
+            <label>Verification Document Name</label>
+            <input className="input" value={docName} onChange={(e) => setDocName(e.target.value)} />
           </div>
           <div className="field">
             <label>Address *</label>
@@ -253,10 +411,6 @@ export const SchoolOnboardingPage: React.FC<SchoolOnboardingPageProps> = ({
           <div className="field">
             <label>PIN Code *</label>
             <input className="input" required value={pinCode} onChange={(e) => setPinCode(e.target.value)} />
-          </div>
-          <div className="field">
-            <label>Verification Document Name</label>
-            <input className="input" value={docName} onChange={(e) => setDocName(e.target.value)} />
           </div>
           <div className="field">
             <label>Subscription Plan</label>
@@ -289,13 +443,19 @@ export const SchoolOnboardingPage: React.FC<SchoolOnboardingPageProps> = ({
               <input type="checkbox" checked={dpdpConsent} onChange={(e) => setDpdpConsent(e.target.checked)} />
               <span>
                 {lang === "hi"
-                  ? "मैं DPDP अधिनियम 2023 के तहत स्कूल व छात्र डेटा प्रसंस्करण की सहमति देता/देती हूँ।"
-                  : "I consent to school and student data processing under DPDP Act 2023."}
+                  ? "मैं DPDP अधिनियम 2023 के तहत संस्थान व छात्र डेटा प्रसंस्करण की सहमति देता/देती हूँ।"
+                  : "I consent to institution and student data processing under DPDP Act 2023."}
               </span>
             </label>
             <button type="submit" className="btn btn-primary" disabled={busy || !isSignedIn}>
               <CheckCircle2 size={16} />
-              <span>{busy ? t(lang, "loading") : t(lang, "registerSchool")}</span>
+              <span>
+                {busy
+                  ? t(lang, "loading")
+                  : institutionType === "COLLEGE"
+                  ? t(lang, "registerCollege")
+                  : t(lang, "registerSchool")}
+              </span>
             </button>
           </div>
         </form>

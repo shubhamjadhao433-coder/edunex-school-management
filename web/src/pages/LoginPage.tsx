@@ -23,6 +23,7 @@ interface LoginPageProps {
     credentialId?: string;
     contactPhone?: string;
   }) => Promise<void>;
+  onClaimGeneratedId?: (params: { generatedId: string; activationCode: string }) => Promise<void>;
   onSelectSchool: (school: School) => Promise<void>;
 }
 
@@ -40,20 +41,40 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   error,
   onGoogleSignIn,
   onJoinSchool,
+  onClaimGeneratedId,
   onSelectSchool,
 }) => {
-  const [mode, setMode] = useState<"SIGNIN" | "JOIN">("SIGNIN");
+  const [mode, setMode] = useState<"SIGNIN" | "JOIN" | "CLAIM">("SIGNIN");
   const [joinCode, setJoinCode] = useState("");
   const [role, setRole] = useState<UserRole>("TEACHER");
   const [fullName, setFullName] = useState(userName || "");
   const [credentialId, setCredentialId] = useState("");
   const [contactPhone, setContactPhone] = useState("");
   const [dpdpAccepted, setDpdpAccepted] = useState(true);
+  const [generatedId, setGeneratedId] = useState("");
+  const [activationCode, setActivationCode] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
 
   const handleJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLocalError(null);
+    if (mode === "CLAIM") {
+      const cleanId = generatedId.trim().toUpperCase().replace(/\s+/g, "");
+      const cleanAct = activationCode.trim().toUpperCase().replace(/\s+/g, "");
+      if (cleanId.length < 8) {
+        setLocalError("Enter a valid Generated ID (e.g. EDU-SCH123-STU-0001).");
+        return;
+      }
+      if (cleanAct.length < 6) {
+        setLocalError("Enter the 8-character one-time Activation Code issued by your institution.");
+        return;
+      }
+      if (onClaimGeneratedId) {
+        await onClaimGeneratedId({ generatedId: cleanId, activationCode: cleanAct });
+      }
+      return;
+    }
+
     const cleanCode = joinCode.trim().toUpperCase().replace(/\s+/g, "");
     if (!/^[A-Z0-9_-]{4,24}$/.test(cleanCode)) {
       setLocalError(
@@ -93,7 +114,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           <ArrowLeft size={15} /> {t(lang, "home")}
         </button>
         <button type="button" className="btn btn-sm" onClick={() => navigate("/register")}>
-          {t(lang, "registerSchool")}
+          {t(lang, "registerSchool")} / {t(lang, "registerCollege")}
         </button>
       </div>
 
@@ -119,7 +140,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           <p style={{ margin: 0, color: "var(--text-muted)", fontSize: 14 }}>
             {lang === "hi"
               ? "Android और Web दोनों में एक ही Firebase Google खाते का उपयोग होता है।"
-              : "Authenticate with Firebase Google Sign-In for tenant-isolated access to your school."}
+              : "Authenticate with Firebase Google Sign-In for tenant-isolated access to your school or college."}
           </p>
 
           {!isSignedIn ? (
@@ -175,7 +196,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
           {schools.length > 0 && (
             <div>
               <div className="nav-label" style={{ paddingLeft: 0 }}>
-                {lang === "hi" ? "आपके स्कूल" : "Your Member Schools"}
+                {lang === "hi" ? "आपके स्कूल" : "Your Member Institutions"}
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {schools.map((s) => (
@@ -190,7 +211,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     }}
                   >
                     <span>{s.schoolName}</span>
-                    <span className="badge badge-success">{s.joinCode}</span>
+                    <span className="badge badge-success">{s.institutionCode || s.joinCode}</span>
                   </button>
                 ))}
               </div>
@@ -214,85 +235,121 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             >
               <UserPlus size={14} /> {lang === "hi" ? "स्कूल से जुड़ें" : "Register with School"}
             </button>
+            <button
+              type="button"
+              className={`tab-btn ${mode === "CLAIM" ? "active" : ""}`}
+              onClick={() => setMode("CLAIM")}
+            >
+              <KeyRound size={14} /> {t(lang, "generatedIdLogin")}
+            </button>
           </div>
 
           <form onSubmit={handleJoinSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-            <div className="field">
-              <label htmlFor="joinCodeInput">{lang === "hi" ? "स्कूल कोड (Join Code)" : "School Join Code"}</label>
-              <input
-                id="joinCodeInput"
-                className="input"
-                placeholder="e.g. BVM101"
-                value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-              />
-            </div>
-
-            <div className="field">
-              <label htmlFor="roleSelect">{lang === "hi" ? "भूमिका चुनें" : "Campus Role"}</label>
-              <select
-                id="roleSelect"
-                className="select"
-                value={role}
-                onChange={(e) => setRole(e.target.value as UserRole)}
-              >
-                {USER_ROLES.filter((r) => r.value !== "SUPER_ADMIN" && r.value !== "SCHOOL_OWNER").map((r) => (
-                  <option key={r.value} value={r.value}>
-                    {lang === "hi" ? r.labelHi : r.labelEn}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {mode === "JOIN" && (
+            {mode === "CLAIM" ? (
               <>
                 <div className="field">
-                  <label htmlFor="fullNameInput">{lang === "hi" ? "पूरा नाम" : "Full Name"}</label>
+                  <label htmlFor="generatedIdInput">Generated Student / Teacher ID</label>
                   <input
-                    id="fullNameInput"
+                    id="generatedIdInput"
                     className="input"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="e.g. EDU-SCHBVM123-STU-0001"
+                    value={generatedId}
+                    onChange={(e) => setGeneratedId(e.target.value.toUpperCase())}
                   />
                 </div>
                 <div className="field">
-                  <label htmlFor="credInput">
-                    {lang === "hi" ? "कर्मचारी / प्रवेश आईडी" : "Employee Code / Admission No"}
-                  </label>
+                  <label htmlFor="activationCodeInput">One-Time Activation Code</label>
                   <input
-                    id="credInput"
+                    id="activationCodeInput"
                     className="input"
-                    placeholder="EMP-104 / ADM-2401"
-                    value={credentialId}
-                    onChange={(e) => setCredentialId(e.target.value)}
+                    placeholder="8-character activation code"
+                    value={activationCode}
+                    onChange={(e) => setActivationCode(e.target.value.toUpperCase())}
                   />
                 </div>
+              </>
+            ) : (
+              <>
                 <div className="field">
-                  <label htmlFor="phoneInput">{lang === "hi" ? "फ़ोन नंबर (वैकल्पिक)" : "Phone (Optional)"}</label>
+                  <label htmlFor="joinCodeInput">{lang === "hi" ? "स्कूल कोड (Join Code)" : "School Join Code"}</label>
                   <input
-                    id="phoneInput"
+                    id="joinCodeInput"
                     className="input"
-                    value={contactPhone}
-                    onChange={(e) => setContactPhone(e.target.value)}
+                    placeholder="e.g. BVM101"
+                    value={joinCode}
+                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                   />
                 </div>
-                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
-                  <input
-                    type="checkbox"
-                    checked={dpdpAccepted}
-                    onChange={(e) => setDpdpAccepted(e.target.checked)}
-                  />
-                  <span>
-                    {lang === "hi"
-                      ? "मैं DPDP अधिनियम 2023 डेटा सहमति स्वीकार करता/करती हूँ।"
-                      : "I accept DPDP Act 2023 data processing consent."}
-                  </span>
-                </label>
+
+                <div className="field">
+                  <label htmlFor="roleSelect">{lang === "hi" ? "भूमिका चुनें" : "Campus Role"}</label>
+                  <select
+                    id="roleSelect"
+                    className="select"
+                    value={role}
+                    onChange={(e) => setRole(e.target.value as UserRole)}
+                  >
+                    {USER_ROLES.filter((r) => r.value !== "SUPER_ADMIN" && r.value !== "SCHOOL_OWNER").map((r) => (
+                      <option key={r.value} value={r.value}>
+                        {lang === "hi" ? r.labelHi : r.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {mode === "JOIN" && (
+                  <>
+                    <div className="field">
+                      <label htmlFor="fullNameInput">{lang === "hi" ? "पूरा नाम" : "Full Name"}</label>
+                      <input
+                        id="fullNameInput"
+                        className="input"
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="credInput">
+                        {lang === "hi" ? "कर्मचारी / प्रवेश आईडी" : "Employee Code / Admission No"}
+                      </label>
+                      <input
+                        id="credInput"
+                        className="input"
+                        placeholder="EMP-104 / ADM-2401"
+                        value={credentialId}
+                        onChange={(e) => setCredentialId(e.target.value)}
+                      />
+                    </div>
+                    <div className="field">
+                      <label htmlFor="phoneInput">{lang === "hi" ? "फ़ोन नंबर (वैकल्पिक)" : "Phone (Optional)"}</label>
+                      <input
+                        id="phoneInput"
+                        className="input"
+                        value={contactPhone}
+                        onChange={(e) => setContactPhone(e.target.value)}
+                      />
+                    </div>
+                    <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+                      <input
+                        type="checkbox"
+                        checked={dpdpAccepted}
+                        onChange={(e) => setDpdpAccepted(e.target.checked)}
+                      />
+                      <span>
+                        {lang === "hi"
+                          ? "मैं DPDP अधिनियम 2023 डेटा सहमति स्वीकार करता/करती हूँ।"
+                          : "I accept DPDP Act 2023 data processing consent."}
+                      </span>
+                    </label>
+                  </>
+                )}
               </>
             )}
 
             <button type="submit" className="btn btn-primary" disabled={busy || !isSignedIn}>
-              {mode === "SIGNIN"
+              {mode === "CLAIM"
+                ? "Activate & Enter Campus"
+                : mode === "SIGNIN"
                 ? lang === "hi"
                   ? "स्कूल में प्रवेश करें"
                   : "Enter School Workspace"
@@ -303,8 +360,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             {!isSignedIn && (
               <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
                 {lang === "hi"
-                  ? "पहले ऊपर Google से साइन इन करें, फिर स्कूल कोड सबमिट करें।"
-                  : "Sign in with Google first, then submit your School Join Code."}
+                  ? "पहले ऊपर Google से साइन इन करें, फिर क्रेडेंशियल सबमिट करें।"
+                  : "Sign in with Google first, then submit your School Join Code or Generated ID."}
               </div>
             )}
           </form>

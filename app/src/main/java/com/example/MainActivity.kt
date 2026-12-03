@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -36,10 +37,12 @@ import androidx.compose.material.icons.filled.Class
 import androidx.compose.material.icons.filled.CurrencyRupee
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Message
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PersonOutline
@@ -100,6 +103,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.firebase.attemptAutoSignIn
 import com.example.data.firebase.signOutUser
+import com.example.data.model.InstitutionType
 import com.example.data.model.PendingAuthAction
 import com.example.data.model.SchoolNavSection
 import com.example.data.model.SuperAdminSection
@@ -122,6 +126,11 @@ import com.example.ui.screens.Phase3StudentsScreen
 import com.example.ui.screens.Phase3TeachersScreen
 import com.example.ui.screens.Phase4AttendanceScreen
 import com.example.ui.screens.Phase4FeesScreen
+import com.example.ui.screens.Phase4bCalendarScreen
+import com.example.ui.screens.Phase4bExamsResultsScreen
+import com.example.ui.screens.Phase4bHomeworkScreen
+import com.example.ui.screens.Phase4bMessagesScreen
+import com.example.ui.screens.Phase4bTimetableScreen
 import com.example.ui.screens.RoleDashboardScreen
 import com.example.ui.screens.SchoolOnboardingScreen
 import com.example.ui.screens.SchoolProfileScreen
@@ -141,17 +150,48 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var deepLinkExtraState by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        deepLinkExtraState = intent?.getStringExtra("edunex_deep_link")
         enableEdgeToEdge()
         setContent {
-            EduNexAppRoot()
+            EduNexAppRoot(
+                deepLinkHint = deepLinkExtraState,
+                onConsumeDeepLink = { deepLinkExtraState = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val extra = intent.getStringExtra("edunex_deep_link")
+        if (!extra.isNullOrBlank()) {
+            deepLinkExtraState = extra
         }
     }
 }
 
+private fun mapDeepLinkToSection(raw: String): SchoolNavSection =
+    when (raw.trim().uppercase()) {
+        "ATTENDANCE" -> SchoolNavSection.ATTENDANCE
+        "FEE_ALERT", "FEES" -> SchoolNavSection.FEES
+        "HOMEWORK" -> SchoolNavSection.HOMEWORK
+        "EXAM", "EXAMINATIONS", "RESULT", "RESULTS" -> SchoolNavSection.EXAMINATIONS
+        "TIMETABLE" -> SchoolNavSection.TIMETABLE
+        "CALENDAR" -> SchoolNavSection.CALENDAR
+        "MESSAGE", "MESSAGES" -> SchoolNavSection.MESSAGES
+        "VERIFICATION" -> SchoolNavSection.PROFILE
+        else -> SchoolNavSection.NOTIFICATIONS
+    }
+
 @Composable
-fun EduNexAppRoot() {
+fun EduNexAppRoot(
+    deepLinkHint: String? = null,
+    onConsumeDeepLink: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val preferences = remember(context) { UserPreferences(context.applicationContext) }
@@ -229,6 +269,8 @@ fun EduNexAppRoot() {
                         userDisplayName = user.displayName ?: "EduNex User",
                         userEmail = user.email ?: "",
                         pendingAuthAction = pendingAuthAction,
+                        deepLinkHint = deepLinkHint,
+                        onConsumeDeepLink = onConsumeDeepLink,
                         onConsumePendingAuthAction = { pendingAuthAction = null },
                         onSignOut = {
                             pendingAuthAction = null
@@ -260,6 +302,8 @@ private fun schoolSectionIcon(section: SchoolNavSection): ImageVector = when (se
     SchoolNavSection.EXAMINATIONS -> Icons.Filled.EventNote
     SchoolNavSection.HOMEWORK -> Icons.AutoMirrored.Filled.Assignment
     SchoolNavSection.TIMETABLE -> Icons.Filled.CalendarMonth
+    SchoolNavSection.CALENDAR -> Icons.Filled.Event
+    SchoolNavSection.MESSAGES -> Icons.Filled.Message
     SchoolNavSection.TRANSPORT -> Icons.Filled.DirectionsBus
     SchoolNavSection.LIBRARY -> Icons.AutoMirrored.Filled.MenuBook
     SchoolNavSection.SALARY -> Icons.Filled.Payments
@@ -278,6 +322,8 @@ fun AuthenticatedShell(
     userDisplayName: String,
     userEmail: String,
     pendingAuthAction: PendingAuthAction? = null,
+    deepLinkHint: String? = null,
+    onConsumeDeepLink: () -> Unit = {},
     onConsumePendingAuthAction: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
@@ -349,6 +395,17 @@ fun AuthenticatedShell(
     val teacherAttendanceState by viewModel.teacherAttendanceState.collectAsStateWithLifecycle()
     val feeStructuresState by viewModel.feeStructuresState.collectAsStateWithLifecycle()
     val feePaymentsState by viewModel.feePaymentsState.collectAsStateWithLifecycle()
+    val accountInvitesState by viewModel.accountInvitesState.collectAsStateWithLifecycle()
+    val departmentsState by viewModel.departmentsState.collectAsStateWithLifecycle()
+    val coursesState by viewModel.coursesState.collectAsStateWithLifecycle()
+    val semestersState by viewModel.semestersState.collectAsStateWithLifecycle()
+    val homeworkState by viewModel.homeworkState.collectAsStateWithLifecycle()
+    val submissionsState by viewModel.submissionsState.collectAsStateWithLifecycle()
+    val examsState by viewModel.examsState.collectAsStateWithLifecycle()
+    val examResultsState by viewModel.examResultsState.collectAsStateWithLifecycle()
+    val timetableState by viewModel.timetableState.collectAsStateWithLifecycle()
+    val calendarState by viewModel.calendarState.collectAsStateWithLifecycle()
+    val messagesState by viewModel.messagesState.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(Unit) {
@@ -363,6 +420,7 @@ fun AuthenticatedShell(
     var onboardingInitialMode by remember { mutableStateOf(0) }
     var prefillSchoolName by remember { mutableStateOf("") }
     var prefillPrincipalName by remember { mutableStateOf("") }
+    var prefillInstitutionType by remember { mutableStateOf(InstitutionType.SCHOOL) }
     var showSupportDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(pendingAuthAction, mySchoolsState) {
@@ -373,14 +431,23 @@ fun AuthenticatedShell(
                 action = action,
                 mySchools = schoolsSuccess.data,
                 onShowSchoolPicker = { showSchoolPicker = true },
-                onOpenRegisterSchool = { schoolName, principalName ->
+                onOpenRegisterSchool = { schoolName, principalName, institutionType ->
                     onboardingInitialMode = 0
                     prefillSchoolName = schoolName
                     prefillPrincipalName = principalName
+                    prefillInstitutionType = institutionType
                     showOnboarding = true
                 }
             )
             onConsumePendingAuthAction()
+        }
+    }
+
+    LaunchedEffect(deepLinkHint, activeSchool) {
+        val hint = deepLinkHint
+        if (!hint.isNullOrBlank() && activeSchool != null) {
+            viewModel.selectSchoolSection(mapDeepLinkToSection(hint))
+            onConsumeDeepLink()
         }
     }
 
@@ -394,6 +461,7 @@ fun AuthenticatedShell(
     val canEditSchoolSettings = activeRole in listOf(
         UserRole.SCHOOL_OWNER,
         UserRole.SCHOOL_ADMIN,
+        UserRole.COLLEGE_ADMIN,
         UserRole.PRINCIPAL,
         UserRole.SUPER_ADMIN
     )
@@ -429,6 +497,17 @@ fun AuthenticatedShell(
     val teacherAttendance = (teacherAttendanceState as? UiState.Success)?.data.orEmpty()
     val feeStructures = (feeStructuresState as? UiState.Success)?.data.orEmpty()
     val feePayments = (feePaymentsState as? UiState.Success)?.data.orEmpty()
+    val accountInvites = (accountInvitesState as? UiState.Success)?.data.orEmpty()
+    val departments = (departmentsState as? UiState.Success)?.data.orEmpty()
+    val courses = (coursesState as? UiState.Success)?.data.orEmpty()
+    val semesters = (semestersState as? UiState.Success)?.data.orEmpty()
+    val homework = (homeworkState as? UiState.Success)?.data.orEmpty()
+    val submissions = (submissionsState as? UiState.Success)?.data.orEmpty()
+    val exams = (examsState as? UiState.Success)?.data.orEmpty()
+    val examResults = (examResultsState as? UiState.Success)?.data.orEmpty()
+    val timetable = (timetableState as? UiState.Success)?.data.orEmpty()
+    val calendarEvents = (calendarState as? UiState.Success)?.data.orEmpty()
+    val teacherMessages = (messagesState as? UiState.Success)?.data.orEmpty()
 
     when {
         drawerState.isOpen -> BackHandler { scope.launch { drawerState.close() } }
@@ -477,7 +556,7 @@ fun AuthenticatedShell(
                 add(NavItem(MainTab.PLATFORM, strings.navSchools, Icons.Filled.AdminPanelSettings))
             }
             add(NavItem(MainTab.DASHBOARD, strings.navDashboard, Icons.Filled.Dashboard))
-            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER, UserRole.STUDENT, UserRole.SUPER_ADMIN)) {
+            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER, UserRole.STUDENT, UserRole.SUPER_ADMIN)) {
                 add(
                     NavItem(
                         MainTab.STUDENTS,
@@ -486,13 +565,13 @@ fun AuthenticatedShell(
                     )
                 )
             }
-            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.SUPER_ADMIN)) {
+            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.PRINCIPAL, UserRole.SUPER_ADMIN)) {
                 add(NavItem(MainTab.TEACHERS, strings.navTeachers, Icons.Filled.School))
             }
-            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER, UserRole.PARENT, UserRole.STUDENT, UserRole.SUPER_ADMIN)) {
+            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.PRINCIPAL, UserRole.TEACHER, UserRole.PARENT, UserRole.STUDENT, UserRole.SUPER_ADMIN)) {
                 add(NavItem(MainTab.ATTENDANCE, strings.navAttendance, Icons.Filled.FactCheck))
             }
-            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.ACCOUNTANT, UserRole.PARENT, UserRole.STUDENT, UserRole.SUPER_ADMIN)) {
+            if (activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.ACCOUNTANT, UserRole.PARENT, UserRole.STUDENT, UserRole.SUPER_ADMIN)) {
                 add(NavItem(MainTab.FEES, strings.navFees, Icons.Filled.CurrencyRupee))
             }
             add(NavItem(MainTab.NOTICES, strings.navNotices, Icons.Filled.Notifications))
@@ -508,8 +587,10 @@ fun AuthenticatedShell(
                 SchoolNavSection.CLASSES,
                 SchoolNavSection.ATTENDANCE,
                 SchoolNavSection.HOMEWORK,
-                SchoolNavSection.TIMETABLE,
                 SchoolNavSection.EXAMINATIONS,
+                SchoolNavSection.TIMETABLE,
+                SchoolNavSection.CALENDAR,
+                SchoolNavSection.MESSAGES,
                 SchoolNavSection.NOTIFICATIONS,
                 SchoolNavSection.PROFILE
             )
@@ -520,6 +601,7 @@ fun AuthenticatedShell(
                 SchoolNavSection.SALARY,
                 SchoolNavSection.EXPENSES,
                 SchoolNavSection.REPORTS,
+                SchoolNavSection.CALENDAR,
                 SchoolNavSection.NOTIFICATIONS,
                 SchoolNavSection.PROFILE
             )
@@ -527,6 +609,11 @@ fun AuthenticatedShell(
                 SchoolNavSection.DASHBOARD,
                 SchoolNavSection.ATTENDANCE,
                 SchoolNavSection.FEES,
+                SchoolNavSection.HOMEWORK,
+                SchoolNavSection.EXAMINATIONS,
+                SchoolNavSection.TIMETABLE,
+                SchoolNavSection.CALENDAR,
+                SchoolNavSection.MESSAGES,
                 SchoolNavSection.NOTIFICATIONS,
                 SchoolNavSection.PROFILE
             )
@@ -535,6 +622,11 @@ fun AuthenticatedShell(
                 SchoolNavSection.STUDENTS,
                 SchoolNavSection.ATTENDANCE,
                 SchoolNavSection.FEES,
+                SchoolNavSection.HOMEWORK,
+                SchoolNavSection.EXAMINATIONS,
+                SchoolNavSection.TIMETABLE,
+                SchoolNavSection.CALENDAR,
+                SchoolNavSection.MESSAGES,
                 SchoolNavSection.NOTIFICATIONS,
                 SchoolNavSection.PROFILE
             )
@@ -840,13 +932,17 @@ fun AuthenticatedShell(
                                     isBusy = isBusy,
                                     defaultEmail = userEmail,
                                     subscriptionPlans = subscriptionPlans,
-                                    onRegisterSchool = { name, logo, type, reg, board, strength, addr, district, city, state, pin, principal, phone, email, doc, consent, plan, cycle ->
-                                        viewModel.registerSchool(
+                                    onRegisterSchool = { instType, name, logo, type, reg, board, strength, addr, district, city, state, pin, principal, authorizedAdmin, phone, email, website, recognition, doc, consent, plan, cycle ->
+                                        viewModel.registerInstitution(
+                                            institutionType = instType,
                                             schoolName = name,
                                             schoolLogoName = logo,
                                             schoolType = type,
                                             registrationNumber = reg,
                                             affiliationBoard = board,
+                                            recognitionDetails = recognition,
+                                            authorizedAdminName = authorizedAdmin,
+                                            website = website,
                                             studentStrength = strength,
                                             address = addr,
                                             district = district,
@@ -881,7 +977,8 @@ fun AuthenticatedShell(
                                     } else null,
                                     initialModeIndex = onboardingInitialMode,
                                     prefillSchoolName = prefillSchoolName,
-                                    prefillPrincipalName = prefillPrincipalName
+                                    prefillPrincipalName = prefillPrincipalName,
+                                    prefillInstitutionType = prefillInstitutionType
                                 )
                             }
 
@@ -1053,6 +1150,19 @@ fun AuthenticatedShell(
                                                 onUpdateParentLinkStatus = { link, stu, st ->
                                                     viewModel.updateParentLinkStatus(school, link, stu, st)
                                                 },
+                                                accountInvites = accountInvites,
+                                                onIssueInvite = { stu ->
+                                                    viewModel.issueInviteForMember(
+                                                        school = school,
+                                                        role = "STUDENT",
+                                                        entityId = stu.id,
+                                                        fullName = stu.fullName,
+                                                        existingGeneratedId = stu.generatedId.takeIf { it.isNotBlank() }
+                                                    )
+                                                },
+                                                onToggleActivation = { stu, activate ->
+                                                    viewModel.toggleMemberActivation(school, "STUDENT", stu.id, stu.generatedId, activate)
+                                                },
                                                 onNotify = viewModel::emitSnackbar
                                             )
                                         }
@@ -1109,6 +1219,19 @@ fun AuthenticatedShell(
                                                 },
                                                 onRecordIdCard = { pType, pId, pName, idCode, sub, ay, phone, onDone ->
                                                     viewModel.recordIdCardIssuance(school, pType, pId, pName, idCode, sub, ay, phone, emptyList(), onIssued = onDone)
+                                                },
+                                                accountInvites = accountInvites,
+                                                onIssueInvite = { tch ->
+                                                    viewModel.issueInviteForMember(
+                                                        school = school,
+                                                        role = "TEACHER",
+                                                        entityId = tch.id,
+                                                        fullName = tch.fullName,
+                                                        existingGeneratedId = tch.generatedId.takeIf { it.isNotBlank() }
+                                                    )
+                                                },
+                                                onToggleActivation = { tch, activate ->
+                                                    viewModel.toggleMemberActivation(school, "TEACHER", tch.id, tch.generatedId, activate)
                                                 },
                                                 onNotify = viewModel::emitSnackbar
                                             )
@@ -1190,6 +1313,18 @@ fun AuthenticatedShell(
                                                 },
                                                 onTransferStudent = { stu, cId, cN, sId, sN, roll, tType, reason, out ->
                                                     viewModel.transferStudent(school, stu, cId, cN, sId, sN, roll, tType, reason, out)
+                                                },
+                                                departments = departments,
+                                                courses = courses,
+                                                semesters = semesters,
+                                                onSaveDepartment = { name, code, hod ->
+                                                    viewModel.saveDepartment(school, name, code, hod)
+                                                },
+                                                onSaveCourse = { dept, name, code, dur ->
+                                                    viewModel.saveCourse(school, dept, name, code, dur)
+                                                },
+                                                onSaveSemester = { course, name, num, yr ->
+                                                    viewModel.saveSemester(school, course, name, num, yr)
                                                 }
                                             )
                                         }
@@ -1377,6 +1512,24 @@ fun AuthenticatedShell(
                                             },
                                             onResubmitVerificationInfo = { docName ->
                                                 viewModel.resubmitVerificationInfo(school, docName)
+                                            },
+                                            onResubmitFullApplication = { sName, brd, rec, adm, web, addr, dist, st, pin, prin, ph, em, doc ->
+                                                viewModel.resubmitInstitutionApplication(
+                                                    school = school,
+                                                    schoolName = sName,
+                                                    affiliationBoard = brd,
+                                                    recognitionDetails = rec,
+                                                    authorizedAdminName = adm,
+                                                    website = web,
+                                                    address = addr,
+                                                    district = dist,
+                                                    state = st,
+                                                    pinCode = pin,
+                                                    principalName = prin,
+                                                    contactPhone = ph,
+                                                    contactEmail = em,
+                                                    verificationDocName = doc
+                                                )
                                             }
                                         )
                                     }
@@ -1422,6 +1575,97 @@ fun AuthenticatedShell(
                                             studentCount = students.size,
                                             teacherCount = teachers.size,
                                             onRaiseSupportTicket = { showSupportDialog = true }
+                                        )
+                                    }
+
+                                    SchoolNavSection.HOMEWORK -> {
+                                        Phase4bHomeworkScreen(
+                                            isHindi = isHindi,
+                                            activeRole = activeRole,
+                                            actorUid = viewModel.actorUid,
+                                            school = school,
+                                            todayDateKey = viewModel.todayDateKey,
+                                            students = students,
+                                            classes = classesList,
+                                            parentLinks = parentLinks,
+                                            homework = homework,
+                                            submissions = submissions,
+                                            isBusy = isBusy,
+                                            onSaveHomework = { title, desc, cls, sec, subj, due, maxM, targets ->
+                                                viewModel.saveHomework(school, title, desc, cls, sec, subj, due, maxM, targets)
+                                            },
+                                            onSubmitHomework = { hw, stu, note, attach ->
+                                                viewModel.submitHomework(school, hw, stu, note, attach)
+                                            },
+                                            onGradeSubmission = { sub, marks, feedback ->
+                                                viewModel.gradeSubmission(school, sub, marks, feedback)
+                                            }
+                                        )
+                                    }
+
+                                    SchoolNavSection.EXAMINATIONS -> {
+                                        Phase4bExamsResultsScreen(
+                                            isHindi = isHindi,
+                                            activeRole = activeRole,
+                                            actorUid = viewModel.actorUid,
+                                            school = school,
+                                            todayDateKey = viewModel.todayDateKey,
+                                            students = students,
+                                            parentLinks = parentLinks,
+                                            exams = exams,
+                                            results = examResults,
+                                            isBusy = isBusy,
+                                            onSaveExamSchedule = { exName, cls, sec, subj, d, st, en, rm, maxM, passM, targets ->
+                                                viewModel.saveExamSchedule(school, exName, cls, sec, subj, d, st, en, rm, maxM, passM, targets)
+                                            },
+                                            onSaveExamResult = { ex, stu, marks, rem ->
+                                                viewModel.saveExamResult(school, ex, stu, marks, rem)
+                                            }
+                                        )
+                                    }
+
+                                    SchoolNavSection.TIMETABLE -> {
+                                        Phase4bTimetableScreen(
+                                            isHindi = isHindi,
+                                            activeRole = activeRole,
+                                            actorUid = viewModel.actorUid,
+                                            school = school,
+                                            students = students,
+                                            classes = classesList,
+                                            parentLinks = parentLinks,
+                                            timetable = timetable,
+                                            isBusy = isBusy,
+                                            onSaveTimetableEntry = { day, period, st, en, cls, sec, subj, tch, rm ->
+                                                viewModel.saveTimetableEntry(school, day, period, st, en, cls, sec, subj, tch, rm)
+                                            }
+                                        )
+                                    }
+
+                                    SchoolNavSection.CALENDAR -> {
+                                        Phase4bCalendarScreen(
+                                            isHindi = isHindi,
+                                            activeRole = activeRole,
+                                            todayDateKey = viewModel.todayDateKey,
+                                            events = calendarEvents,
+                                            isBusy = isBusy,
+                                            onSaveCalendarEvent = { title, d, cat, desc ->
+                                                viewModel.saveCalendarEvent(school, title, d, cat, desc)
+                                            }
+                                        )
+                                    }
+
+                                    SchoolNavSection.MESSAGES -> {
+                                        Phase4bMessagesScreen(
+                                            isHindi = isHindi,
+                                            activeRole = activeRole,
+                                            actorUid = viewModel.actorUid,
+                                            schoolMembers = schoolMembers,
+                                            students = students,
+                                            messages = teacherMessages,
+                                            isBusy = isBusy,
+                                            onSendMessage = { recUid, recName, stu, body ->
+                                                viewModel.sendTeacherMessage(school, activeRole, recUid, recName, stu, body)
+                                            }
                                         )
                                     }
 

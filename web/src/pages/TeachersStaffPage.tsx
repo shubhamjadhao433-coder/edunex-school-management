@@ -1,13 +1,16 @@
 import React, { useMemo, useState } from "react";
-import { Archive, BookOpenCheck, Plus, Printer, RotateCcw, UserCheck, Users } from "lucide-react";
+import { Archive, BookOpenCheck, Download, KeyRound, Lock, Plus, Printer, RotateCcw, ShieldAlert, Unlock, UserCheck, Users } from "lucide-react";
 import { t, type AppLang } from "../i18n/strings";
 import {
   Phase3Permissions,
+  Phase4bHelpers,
   STAFF_CATEGORIES,
+  type AccountInviteRecord,
   type School,
   type SchoolClass,
   type StaffCategory,
   type StaffMember,
+  type Student,
   type SubjectItem,
   type Teacher,
   type UserRole,
@@ -70,6 +73,10 @@ interface TeachersStaffPageProps {
     }
   ) => Promise<void>;
   onArchiveStaff: (member: StaffMember, archive: boolean) => Promise<void>;
+  students?: Student[];
+  accountInvites?: AccountInviteRecord[];
+  onIssueTeacherInvite?: (teacher: Teacher) => Promise<{ generatedId: string; activationCode: string } | null>;
+  onToggleTeacherActivation?: (teacher: Teacher, activate: boolean) => Promise<void>;
 }
 
 export const TeachersStaffPage: React.FC<TeachersStaffPageProps> = ({
@@ -87,11 +94,16 @@ export const TeachersStaffPage: React.FC<TeachersStaffPageProps> = ({
   onAssignTeacher,
   onSaveStaff,
   onArchiveStaff,
+  students = [],
+  accountInvites = [],
+  onIssueTeacherInvite,
+  onToggleTeacherActivation,
 }) => {
   const today = new Date().toISOString().slice(0, 10);
   const canManageTeachers = Phase3Permissions.canManageTeachers(activeRole);
   const canManageStaff = Phase3Permissions.canManageStaff(activeRole);
   const canViewSalary = Phase3Permissions.canViewSensitiveSalaryData(activeRole);
+  const isInstitutionApproved = !school || school.verificationStatus === "APPROVED";
 
   const [teacherModal, setTeacherModal] = useState(false);
   const [editingTeacher, setEditingTeacher] = useState<Teacher | null>(null);
@@ -105,6 +117,7 @@ export const TeachersStaffPage: React.FC<TeachersStaffPageProps> = ({
   const [editingStaff, setEditingStaff] = useState<StaffMember | null>(null);
   const [catFilter, setCatFilter] = useState<StaffCategory | "ALL">("ALL");
   const [err, setErr] = useState<string | null>(null);
+  const [issuedCred, setIssuedCred] = useState<{ name: string; generatedId: string; activationCode: string } | null>(null);
 
   const [tForm, setTForm] = useState({
     employeeCode: "",
@@ -173,6 +186,14 @@ export const TeachersStaffPage: React.FC<TeachersStaffPageProps> = ({
   if (mode === "STAFF") {
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        {!isInstitutionApproved && school && (
+          <div className="banner banner-error" role="status">
+            <ShieldAlert size={16} />
+            <span>
+              Institution registration is <strong>{school.verificationStatus}</strong>. Super Admin approval is required before adding staff records.
+            </span>
+          </div>
+        )}
         <div className="kpi-grid">
           <div className="kpi-card">
             <span className="kpi-label">Total Staff Members</span>
@@ -223,6 +244,7 @@ export const TeachersStaffPage: React.FC<TeachersStaffPageProps> = ({
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
+                  disabled={!isInstitutionApproved}
                   onClick={() => {
                     setEditingStaff(null);
                     setErr(null);
@@ -405,8 +427,40 @@ export const TeachersStaffPage: React.FC<TeachersStaffPageProps> = ({
     );
   }
 
+  const handleExportTeacherIdsCsv = () => {
+    const csv = Phase4bHelpers.buildGeneratedIdsCsv(students, teachers, accountInvites);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `edunex_generated_ids_${today}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {!isInstitutionApproved && school && (
+        <div className="banner banner-error" role="status">
+          <ShieldAlert size={16} />
+          <span>
+            Institution registration is <strong>{school.verificationStatus}</strong>. Super Admin approval is required before onboarding faculty or issuing Generated IDs.
+          </span>
+        </div>
+      )}
+
+      {issuedCred && (
+        <div className="banner banner-info" role="status">
+          <span>
+            One-time activation code for <strong>{issuedCred.name}</strong>: ID <code>{issuedCred.generatedId}</code> • Code{" "}
+            <code>{issuedCred.activationCode}</code>
+          </span>
+          <button type="button" className="btn btn-sm" onClick={() => setIssuedCred(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <div className="kpi-grid">
         <div className="kpi-card">
           <span className="kpi-label">Active Teachers</span>
@@ -437,7 +491,12 @@ export const TeachersStaffPage: React.FC<TeachersStaffPageProps> = ({
             <h2 style={{ margin: 0 }}>{t(lang, "teachers")}</h2>
             {school && <span className="badge badge-primary">{school.schoolName}</span>}
           </div>
-          <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {canManageTeachers && (
+              <button type="button" className="btn btn-sm" onClick={handleExportTeacherIdsCsv}>
+                <Download size={14} /> Export IDs CSV
+              </button>
+            )}
             <button type="button" className="btn btn-sm" onClick={() => window.print()}>
               <Printer size={14} /> {t(lang, "printCard")}
             </button>
@@ -445,6 +504,7 @@ export const TeachersStaffPage: React.FC<TeachersStaffPageProps> = ({
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
+                disabled={!isInstitutionApproved}
                 onClick={() => {
                   setEditingTeacher(null);
                   setErr(null);
@@ -479,7 +539,7 @@ export const TeachersStaffPage: React.FC<TeachersStaffPageProps> = ({
           <table>
             <thead>
               <tr>
-                <th>Emp Code</th>
+                <th>Emp / Generated ID</th>
                 <th>Name</th>
                 <th>Qualification & Subjects</th>
                 <th>Assigned Classes</th>
@@ -491,7 +551,12 @@ export const TeachersStaffPage: React.FC<TeachersStaffPageProps> = ({
             <tbody>
               {filteredTeachers.map((tc) => (
                 <tr key={tc.id}>
-                  <td>{tc.employeeCode}</td>
+                  <td>
+                    <div>{tc.employeeCode}</div>
+                    {tc.generatedId && (
+                      <div style={{ fontSize: 11, color: "var(--primary)", fontWeight: 700 }}>{tc.generatedId}</div>
+                    )}
+                  </td>
                   <td>
                     <strong>{tc.fullName}</strong>
                     <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
@@ -505,13 +570,49 @@ export const TeachersStaffPage: React.FC<TeachersStaffPageProps> = ({
                   <td>{tc.assignedClasses}</td>
                   {canViewSalary && <td>₹{(tc.monthlySalaryInr || 0).toLocaleString("en-IN")}</td>}
                   <td>
-                    <span className={`badge ${tc.archived ? "badge-warn" : "badge-success"}`}>
-                      {tc.archived ? "ARCHIVED" : tc.status}
-                    </span>
+                    <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                      <span className={`badge ${tc.archived ? "badge-warn" : "badge-success"}`}>
+                        {tc.archived ? "ARCHIVED" : tc.status}
+                      </span>
+                      {tc.activationStatus && (
+                        <span className={`badge ${tc.activationStatus === "ACTIVE" ? "badge-success" : "badge-primary"}`}>
+                          {tc.activationStatus}
+                        </span>
+                      )}
+                    </div>
                   </td>
                   {canManageTeachers && (
                     <td>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        {onIssueTeacherInvite && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={!isInstitutionApproved}
+                            onClick={async () => {
+                              const res = await onIssueTeacherInvite(tc);
+                              if (res) {
+                                setIssuedCred({
+                                  name: tc.fullName,
+                                  generatedId: res.generatedId,
+                                  activationCode: res.activationCode,
+                                });
+                              }
+                            }}
+                          >
+                            <KeyRound size={13} /> {tc.generatedId ? "Reissue Code" : "Issue ID"}
+                          </button>
+                        )}
+                        {onToggleTeacherActivation && tc.generatedId && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => onToggleTeacherActivation(tc, tc.activationStatus === "DEACTIVATED")}
+                          >
+                            {tc.activationStatus === "DEACTIVATED" ? <Unlock size={13} /> : <Lock size={13} />}
+                            <span>{tc.activationStatus === "DEACTIVATED" ? "Activate" : "Deactivate"}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn btn-sm"

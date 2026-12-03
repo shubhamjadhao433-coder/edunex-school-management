@@ -108,7 +108,22 @@ fun SchoolProfileScreen(
         timeZone: String,
         notificationsEnabled: Boolean
     ) -> Unit,
-    onResubmitVerificationInfo: (docName: String) -> Unit
+    onResubmitVerificationInfo: (docName: String) -> Unit,
+    onResubmitFullApplication: (
+        schoolName: String,
+        affiliationBoard: String,
+        recognitionDetails: String,
+        authorizedAdminName: String,
+        website: String,
+        address: String,
+        district: String,
+        state: String,
+        pinCode: String,
+        principalName: String,
+        contactPhone: String,
+        contactEmail: String,
+        verificationDocName: String
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val strings = LocalAppStrings.current
@@ -124,6 +139,10 @@ fun SchoolProfileScreen(
     var state by remember(school.id) { mutableStateOf(school.state) }
     var pin by remember(school.id) { mutableStateOf(school.pinCode) }
     var principal by remember(school.id) { mutableStateOf(school.principalName) }
+    var authorizedAdmin by remember(school.id) { mutableStateOf(school.authorizedAdminName.ifBlank { school.principalName }) }
+    var website by remember(school.id) { mutableStateOf(school.website) }
+    var board by remember(school.id) { mutableStateOf(school.affiliationBoard) }
+    var recognition by remember(school.id) { mutableStateOf(school.recognitionDetails) }
     var phone by remember(school.id) { mutableStateOf(school.contactPhone) }
     var email by remember(school.id) { mutableStateOf(school.contactEmail) }
     var updatedDocName by remember(school.id) { mutableStateOf(school.verificationDocName) }
@@ -156,14 +175,21 @@ fun SchoolProfileScreen(
                         }
                         StatusPillBadge(verificationBadgeLabel(vStatus, strings), verificationBadgeTone(vStatus))
                     }
+                    Text("${strings.institutionTypeLabel}: ${school.institutionType} • ${school.institutionCode.ifBlank { school.joinCode }}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                     Text("${strings.registrationNumber}: ${school.registrationNumber}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                     Text("${strings.affiliationBoard}: ${school.affiliationBoard}", style = MaterialTheme.typography.bodyMedium)
+                    if (school.recognitionDetails.isNotBlank()) {
+                        Text("Recognition: ${school.recognitionDetails}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (school.authorizedAdminName.isNotBlank() || school.website.isNotBlank()) {
+                        Text("Admin: ${school.authorizedAdminName.ifBlank { school.principalName }} • Web: ${school.website.ifBlank { "-" }}", style = MaterialTheme.typography.bodySmall)
+                    }
                     Text("${strings.joinCodeShareLabel}: ${school.joinCode}", style = MaterialTheme.typography.bodySmall)
                     Text(strings.lockedFieldsNotice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
-            if (vStatus == VerificationStatus.MORE_INFO_REQUIRED && canEdit) {
+            if ((vStatus == VerificationStatus.MORE_INFO_REQUIRED || vStatus == VerificationStatus.REJECTED) && canEdit) {
                 Card(
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = AmberWarning.copy(alpha = 0.14f)),
@@ -172,9 +198,26 @@ fun SchoolProfileScreen(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Filled.Warning, contentDescription = null, tint = AmberWarning)
-                            Text(strings.verificationMoreInfoBadge, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (vStatus == VerificationStatus.REJECTED) {
+                                    if (isHindi) "अस्वीकृत आवेदन — सुधार कर पुनः सबमिट करें" else "Application Rejected — Edit & Resubmit"
+                                } else strings.verificationMoreInfoBadge,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
-                        Text(school.infoRequestMessage ?: "Please upload an updated verification document.", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            text = school.rejectionReason?.takeIf { it.isNotBlank() }
+                                ?: school.infoRequestMessage
+                                ?: "Please review your details, upload an updated verification document, and resubmit.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        OutlinedTextField(board, { board = it }, label = { Text(strings.affiliationBoard) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        OutlinedTextField(recognition, { recognition = it }, label = { Text(if (isHindi) "मान्यता विवरण" else "Recognition Details") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(authorizedAdmin, { authorizedAdmin = it }, label = { Text(if (isHindi) "अधिकृत व्यवस्थापक" else "Authorized Admin") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(website, { website = it }, label = { Text(if (isHindi) "वेबसाइट" else "Website") }, singleLine = true, modifier = Modifier.weight(1f))
+                        }
                         Text("${strings.selectedDocLabel}: $updatedDocName", style = MaterialTheme.typography.labelMedium)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { docPicker.launch("*/*") }) {
@@ -184,7 +227,13 @@ fun SchoolProfileScreen(
                             }
                             Button(
                                 enabled = !isBusy && updatedDocName.isNotBlank(),
-                                onClick = { onResubmitVerificationInfo(updatedDocName) }
+                                onClick = {
+                                    onResubmitFullApplication(
+                                        name, board, recognition, authorizedAdmin, website,
+                                        address, district, state, pin, principal, phone, email, updatedDocName
+                                    )
+                                },
+                                modifier = Modifier.testTag("resubmit_application_btn")
                             ) {
                                 Text(strings.resubmitInfoBtn)
                             }

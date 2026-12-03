@@ -2,12 +2,14 @@ package com.example
 
 import com.example.data.model.AcademicYear
 import com.example.data.model.AcademicsSubTab
+import com.example.data.model.AccountInviteRecord
 import com.example.data.model.AttendanceRecord
 import com.example.data.model.AttendanceStatus
 import com.example.data.model.BillingCycle
 import com.example.data.model.ClassSection
 import com.example.data.model.FeeRecord
 import com.example.data.model.FeeStatus
+import com.example.data.model.InstitutionType
 import com.example.data.model.MembershipStatus
 import com.example.data.model.ParentLinkStatus
 import com.example.data.model.ParentStudentLink
@@ -16,6 +18,7 @@ import com.example.data.model.Phase2Analytics
 import com.example.data.model.Phase3Analytics
 import com.example.data.model.Phase3Permissions
 import com.example.data.model.Phase3Validator
+import com.example.data.model.Phase4bValidator
 import com.example.data.model.SavedSchoolTenant
 import com.example.data.model.School
 import com.example.data.model.SchoolMembership
@@ -73,14 +76,15 @@ class ExampleUnitTest {
     @Test
     fun schoolAndRoles_parseEnumsSafelyWithDefaults() {
         assertEquals(UserRole.SCHOOL_OWNER, UserRole.fromRaw("UNKNOWN_ROLE"))
-        assertEquals(8, UserRole.entries.size)
+        assertEquals(9, UserRole.entries.size)
+        assertEquals(UserRole.COLLEGE_ADMIN, UserRole.fromRaw("COLLEGE_ADMIN"))
         assertEquals(VerificationStatus.UNDER_REVIEW, VerificationStatus.fromRaw("UNDER_REVIEW"))
         assertEquals(VerificationStatus.MORE_INFO_REQUIRED, VerificationStatus.fromRaw("MORE_INFO_REQUIRED"))
         assertEquals(VerificationStatus.SUSPENDED, VerificationStatus.fromRaw("SUSPENDED"))
         assertEquals(MembershipStatus.PENDING, MembershipStatus.fromRaw(null))
         assertEquals(5, TicketStatus.entries.size)
         assertEquals(TicketStatus.WAITING_FOR_RESPONSE, TicketStatus.fromRaw("WAITING_FOR_RESPONSE"))
-        assertEquals(19, SchoolNavSection.entries.size)
+        assertEquals(21, SchoolNavSection.entries.size)
 
         val school = School(
             schoolName = "Bharat Vidya Mandir",
@@ -384,5 +388,84 @@ class ExampleUnitTest {
         val csv = Phase3Analytics.buildStudentsCsv(students.take(1))
         assertTrue(csv.contains("AdmissionNo,FullName,Class"))
         assertTrue(csv.contains("\"A1\",\"Aarav\",\"Class 8\""))
+    }
+
+    @Test
+    fun phase4bValidators_enforceInstitutionCodesGeneratedIdsClaimHashesGradesAndCsv() {
+        assertEquals(InstitutionType.COLLEGE, InstitutionType.fromRaw("college"))
+        assertEquals(InstitutionType.SCHOOL, InstitutionType.fromRaw("unknown"))
+
+        val schCode = Phase4bValidator.generateInstitutionCode(InstitutionType.SCHOOL, "Bharat Vidya Mandir")
+        val colCode = Phase4bValidator.generateInstitutionCode(InstitutionType.COLLEGE, "Pune Engineering")
+        assertTrue(schCode.startsWith("SCHBHA") && schCode.length == 9)
+        assertTrue(colCode.startsWith("COLPUN") && colCode.length == 9)
+
+        val stuId = Phase4bValidator.formatMemberGeneratedId("SCHBHA101", "STU", 7L)
+        val tchId = Phase4bValidator.formatMemberGeneratedId("COLPUN202", "TEACHER", 12L)
+        assertEquals("EDU-SCHBHA101-STU-0007", stuId)
+        assertEquals("EDU-COLPUN202-TCH-0012", tchId)
+
+        val claimCode = Phase4bValidator.generateOneTimeClaimCode(8)
+        assertEquals(8, claimCode.length)
+        val hashA = Phase4bValidator.buildClaimHash(" edu-schbha101-stu-0007 ", " $claimCode ")
+        val hashB = Phase4bValidator.buildClaimHash(stuId, claimCode.lowercase())
+        assertEquals(64, hashA.length)
+        assertEquals(hashA, hashB)
+
+        assertEquals("reg_udise_2725_001", Phase4bValidator.normalizeRegLockKey("reg", " UDISE-2725/001 "))
+        assertEquals("email_admin_college_edu_in", Phase4bValidator.normalizeRegLockKey("email", "Admin@College.EDU.IN"))
+
+        val (pctHigh, gradeHigh) = Phase4bValidator.computeResultGrade(92.5, 100.0)
+        assertEquals(92.5, pctHigh, 0.01)
+        assertEquals("A+", gradeHigh)
+        val (pctPass, gradePass) = Phase4bValidator.computeResultGrade(40.0, 50.0)
+        assertEquals(80.0, pctPass, 0.01)
+        assertEquals("A", gradePass)
+        val (pctFail, gradeFail) = Phase4bValidator.computeResultGrade(20.0, 100.0)
+        assertEquals(20.0, pctFail, 0.01)
+        assertEquals("F", gradeFail)
+
+        val studentsWithIds = listOf(
+            Student(
+                id = "s1",
+                fullName = "Aarav",
+                className = "Class 8",
+                section = "A",
+                generatedId = stuId,
+                activationStatus = "INVITED"
+            )
+        )
+        val teachersWithIds = listOf(
+            Teacher(
+                id = "t1",
+                fullName = "Kavita",
+                department = "CS",
+                generatedId = tchId,
+                activationStatus = "ACTIVE"
+            )
+        )
+        val invites = listOf(
+            AccountInviteRecord(generatedId = stuId, activationCode = claimCode, activationStatus = "INVITED")
+        )
+        val idCsv = Phase4bValidator.buildGeneratedIdsCsv(studentsWithIds, teachersWithIds, invites)
+        assertTrue(idCsv.contains("Type,Name,GeneratedId,ClassOrDepartment,ActivationStatus,InviteCode"))
+        assertTrue(idCsv.contains(stuId))
+        assertTrue(idCsv.contains(claimCode))
+        assertTrue(idCsv.contains("\"CLAIMED\""))
+
+        val schools = listOf(
+            School(id = "s1", schoolName = "BVM High", institutionType = "SCHOOL", institutionCode = "SCHBVM101"),
+            School(id = "c1", schoolName = "Pune Tech", institutionType = "COLLEGE", institutionCode = "COLPUN202")
+        )
+        val collegesOnly = Phase2Analytics.filterSchools(schools, query = "", institutionTypeFilter = "COLLEGE")
+        assertEquals(1, collegesOnly.size)
+        assertEquals("c1", collegesOnly.first().id)
+
+        val byCode = Phase2Analytics.filterSchools(schools, query = "COLPUN202")
+        assertEquals(1, byCode.size)
+        assertEquals("Pune Tech", byCode.first().schoolName)
+
+        val claimAction = PendingAuthAction.ClaimGeneratedAccount(stuId, claimCode, UserRole.STUDENT)
+        assertEquals(stuId, claimAction.generatedId)
     }
 }

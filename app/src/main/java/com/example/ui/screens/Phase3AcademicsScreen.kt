@@ -61,10 +61,14 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.AcademicYear
 import com.example.data.model.AcademicsSubTab
 import com.example.data.model.ClassSection
+import com.example.data.model.CourseProgram
+import com.example.data.model.DepartmentItem
+import com.example.data.model.InstitutionType
 import com.example.data.model.Phase3Permissions
 import com.example.data.model.Phase3Validator
 import com.example.data.model.School
 import com.example.data.model.SchoolClass
+import com.example.data.model.SemesterTerm
 import com.example.data.model.Student
 import com.example.data.model.StudentEnrollment
 import com.example.data.model.StudentPromotionRecord
@@ -105,12 +109,21 @@ fun Phase3AcademicsScreen(
     onSaveClassSection: (ClassSection?, SchoolClass, String, Teacher?, Long) -> Unit,
     onArchiveClassSection: (ClassSection) -> Unit,
     onPromoteStudentsBatch: (List<Student>, AcademicYear, String, String, String, String, () -> Unit) -> Unit,
-    onTransferStudent: (Student, String, String, String, String, Long, String, String, Boolean) -> Unit
+    onTransferStudent: (Student, String, String, String, String, Long, String, String, Boolean) -> Unit,
+    departments: List<DepartmentItem> = emptyList(),
+    courses: List<CourseProgram> = emptyList(),
+    semesters: List<SemesterTerm> = emptyList(),
+    onSaveDepartment: (String, String, String) -> Unit = { _, _, _ -> },
+    onSaveCourse: (DepartmentItem, String, String, Long) -> Unit = { _, _, _, _ -> },
+    onSaveSemester: (CourseProgram, String, Long, String) -> Unit = { _, _, _, _ -> }
 ) {
     val canManage = Phase3Permissions.canManageAcademicStructure(activeRole)
     val canPromote = Phase3Permissions.canPromoteStudents(activeRole)
 
     var selectedTabIdx by remember { mutableIntStateOf(0) }
+    var showCollegeStructure by remember(school.id) {
+        mutableStateOf(school.institutionType == InstitutionType.COLLEGE.name)
+    }
     val tabs = AcademicsSubTab.entries
     val currentYear = academicYears.firstOrNull { it.isCurrent && !it.archived } ?: academicYears.firstOrNull { !it.archived }
 
@@ -119,18 +132,50 @@ fun Phase3AcademicsScreen(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Column(modifier = Modifier.widthIn(max = 920.dp).fillMaxSize()) {
-            ScrollableTabRow(selectedTabIndex = selectedTabIdx, edgePadding = 12.dp) {
-                tabs.forEachIndexed { idx, tab ->
-                    Tab(
-                        selected = selectedTabIdx == idx,
-                        onClick = { selectedTabIdx = idx },
-                        text = { Text(tab.label(isHindi)) },
-                        modifier = Modifier.testTag("academics_tab_${tab.name.lowercase()}")
-                    )
-                }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = !showCollegeStructure,
+                    onClick = { showCollegeStructure = false },
+                    label = { Text(if (isHindi) "कक्षा व विषय" else "Classes & Subjects") }
+                )
+                FilterChip(
+                    selected = showCollegeStructure,
+                    onClick = { showCollegeStructure = true },
+                    label = { Text(if (isHindi) "विभाग व पाठ्यक्रम (कॉलेज)" else "Departments & Courses") },
+                    modifier = Modifier.testTag("academics_college_mode_chip")
+                )
             }
 
-            when (tabs[selectedTabIdx]) {
+            if (showCollegeStructure) {
+                CollegeAcademicStructureContent(
+                    isHindi = isHindi,
+                    canManage = canManage,
+                    departments = departments,
+                    courses = courses,
+                    semesters = semesters,
+                    onSaveDepartment = onSaveDepartment,
+                    onSaveCourse = onSaveCourse,
+                    onSaveSemester = onSaveSemester
+                )
+            } else {
+                ScrollableTabRow(selectedTabIndex = selectedTabIdx, edgePadding = 12.dp) {
+                    tabs.forEachIndexed { idx, tab ->
+                        Tab(
+                            selected = selectedTabIdx == idx,
+                            onClick = { selectedTabIdx = idx },
+                            text = { Text(tab.label(isHindi)) },
+                            modifier = Modifier.testTag("academics_tab_${tab.name.lowercase()}")
+                        )
+                    }
+                }
+
+                when (tabs[selectedTabIdx]) {
                 AcademicsSubTab.CLASSES -> ClassesTabContent(
                     isHindi = isHindi,
                     canManage = canManage,
@@ -187,6 +232,7 @@ fun Phase3AcademicsScreen(
                     transfers = transfers,
                     onPromoteStudentsBatch = onPromoteStudentsBatch
                 )
+                }
             }
         }
     }

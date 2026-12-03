@@ -23,6 +23,7 @@ import {
   netPayableInr,
   pendingAmountInr,
   Phase4Analytics,
+  Phase4bHelpers,
   Phase4Permissions,
   Phase4Validator,
   type AcademicYear,
@@ -778,5 +779,167 @@ describe("EduNexOne Web Application", () => {
     );
     expect(screen.getByText(/Alert Preferences/i)).toBeInTheDocument();
     expect(screen.getByText(/Campus Notifications/i)).toBeInTheDocument();
+  });
+
+  it("11. Phase 4B helpers enforce institution codes, generated IDs, SHA-256 claim hashes, grades & CSV export", async () => {
+    const colCode = Phase4bHelpers.generateInstitutionCode("COLLEGE", "Pune Engineering");
+    expect(colCode).toMatch(/^COLPUN\d{3}$/);
+
+    const stuId = Phase4bHelpers.formatMemberGeneratedId("SCHBVM101", "STU", 5);
+    const tchId = Phase4bHelpers.formatMemberGeneratedId("COLPUN202", "TCH", 11);
+    expect(stuId).toBe("EDU-SCHBVM101-STU-0005");
+    expect(tchId).toBe("EDU-COLPUN202-TCH-0011");
+
+    const oneTimeCode = Phase4bHelpers.generateOneTimeClaimCode(8);
+    expect(oneTimeCode).toHaveLength(8);
+    const h1 = await Phase4bHelpers.buildClaimHash(` ${stuId.toLowerCase()} `, ` ${oneTimeCode} `);
+    const h2 = await Phase4bHelpers.buildClaimHash(stuId, oneTimeCode.toLowerCase());
+    expect(h1).toHaveLength(64);
+    expect(h1).toBe(h2);
+
+    expect(Phase4bHelpers.normalizeRegLockKey("reg", "REG/2026-01")).toBe("reg_reg_2026_01");
+    expect(Phase4bHelpers.computeResultGrade(94, 100)).toEqual({ percentage: 94, grade: "A+" });
+    expect(Phase4bHelpers.computeResultGrade(40, 50)).toEqual({ percentage: 80, grade: "A" });
+    expect(Phase4bHelpers.computeResultGrade(20, 100)).toEqual({ percentage: 20, grade: "F" });
+
+    const csv = Phase4bHelpers.buildGeneratedIdsCsv(
+      [{ ...sampleStudents[0], generatedId: stuId, activationStatus: "INVITED" }],
+      [{ ...sampleTeachers[0], generatedId: tchId, activationStatus: "ACTIVE" }],
+      [
+        {
+          id: stuId,
+          generatedId: stuId,
+          schoolId: sampleSchool.id,
+          schoolOwnerId: sampleSchool.ownerId,
+          role: "STUDENT",
+          entityId: sampleStudents[0].id,
+          fullName: sampleStudents[0].fullName,
+          activationCode: oneTimeCode,
+          activationStatus: "INVITED",
+        },
+      ]
+    );
+    expect(csv).toContain("Type,Name,GeneratedId,ClassOrDepartment,ActivationStatus,InviteCode");
+    expect(csv).toContain(stuId);
+    expect(csv).toContain(oneTimeCode);
+    expect(csv).toContain('"CLAIMED"');
+  });
+
+  it("12. Phase 4B UI renders College onboarding, ID Activation login, approval gate, and dedicated portals", () => {
+    // 1. Register page supports School vs College registration mode
+    const { unmount: unmountReg } = render(
+      <App testOverrides={buildSeed({ initialRoute: "/register" })} />
+    );
+    const collegeToggleBtn = screen.getAllByRole("button", { name: /Register College/i })[0];
+    expect(collegeToggleBtn).toBeInTheDocument();
+    fireEvent.click(collegeToggleBtn);
+    expect(screen.getByText(/Affiliating University \/ UGC/i)).toBeInTheDocument();
+    unmountReg();
+
+    // 2. Login page exposes Generated ID Activation tab
+    const { unmount: unmountClaim } = render(
+      <App testOverrides={buildSeed({ initialRoute: "/login" })} />
+    );
+    fireEvent.click(screen.getByRole("button", { name: /ID Activation/i }));
+    expect(screen.getByLabelText(/Generated Student \/ Teacher ID/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/One-Time Activation Code/i)).toBeInTheDocument();
+    unmountClaim();
+
+    // 3. Pending school blocks student admission & ID generation behind approval gate
+    const pendingSchool: School = { ...sampleSchool, verificationStatus: "PENDING" };
+    const { unmount: unmountGate } = render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard/students",
+          schools: [pendingSchool],
+          activeSchool: pendingSchool,
+        })}
+      />
+    );
+    expect(
+      screen.getByText(/Super Admin approval is required before admitting students/i)
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Admit Student/i })).toBeDisabled();
+    unmountGate();
+
+    // 4. Dedicated Homework, Examinations, Timetable, Calendar, Messages portals
+    const { unmount: unmountHw } = render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard/homework",
+          homeworkAssignments: [
+            {
+              id: "hw_1",
+              schoolId: sampleSchool.id,
+              schoolOwnerId: sampleSchool.ownerId,
+              accessibleUids: ["owner_1"],
+              title: "Algebra Worksheet 3",
+              description: "Solve Q1-Q10",
+              className: "Class 8",
+              section: "A",
+              subject: "Mathematics",
+              dueDate: "2026-12-10",
+              teacherUid: "teacher_1",
+              teacherName: "Kavita Joshi",
+              maxMarks: 20,
+            },
+          ],
+        })}
+      />
+    );
+    expect(screen.getByText("Algebra Worksheet 3")).toBeInTheDocument();
+    unmountHw();
+
+    const { unmount: unmountExams } = render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard/examinations",
+          exams: [
+            {
+              id: "ex_1",
+              schoolId: sampleSchool.id,
+              schoolOwnerId: sampleSchool.ownerId,
+              accessibleUids: ["owner_1"],
+              examName: "Mid-Term Assessment",
+              className: "Class 8",
+              section: "A",
+              subject: "Mathematics",
+              examDate: "2026-12-15",
+              startTime: "09:00",
+              endTime: "12:00",
+              room: "Room 101",
+              maxMarks: 100,
+              passingMarks: 35,
+            },
+          ],
+        })}
+      />
+    );
+    expect(screen.getByText("Mid-Term Assessment")).toBeInTheDocument();
+    unmountExams();
+
+    render(
+      <App
+        testOverrides={buildSeed({
+          initialRoute: "/dashboard/messages",
+          messages: [
+            {
+              id: "msg_1",
+              schoolId: sampleSchool.id,
+              schoolOwnerId: sampleSchool.ownerId,
+              participantUids: ["owner_1", "parent_1"],
+              senderUid: "parent_1",
+              senderName: "Sunil Deshmukh",
+              senderRole: "PARENT",
+              recipientUid: "owner_1",
+              recipientName: "Dr. Owner",
+              body: "Confirmed PTA attendance for Friday.",
+              readByUids: ["parent_1"],
+            },
+          ],
+        })}
+      />
+    );
+    expect(screen.getByText("Confirmed PTA attendance for Friday.")).toBeInTheDocument();
   });
 });

@@ -38,7 +38,9 @@ class EduNexFirebaseMessagingService : FirebaseMessagingService() {
         super.onMessageReceived(message)
         val title = message.notification?.title ?: message.data["title"] ?: "EduNexOne Alert"
         val body = message.notification?.body ?: message.data["message"] ?: return
-        val category = message.data["category"] ?: "ANNOUNCEMENT"
+        val category = message.data["deepLinkSection"]?.takeIf { it.isNotBlank() }
+            ?: message.data["category"]
+            ?: "ANNOUNCEMENT"
         val idSeed = message.messageId ?: "${category}_${title.hashCode()}"
         LocalNotificationHelper.showCampusAlertNotification(
             context = applicationContext,

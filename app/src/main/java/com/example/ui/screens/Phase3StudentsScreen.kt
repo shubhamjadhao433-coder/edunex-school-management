@@ -72,6 +72,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.model.AcademicYear
+import com.example.data.model.AccountInviteRecord
 import com.example.data.model.ClassSection
 import com.example.data.model.ParentLinkStatus
 import com.example.data.model.ParentProfile
@@ -80,10 +81,12 @@ import com.example.data.model.Phase2Analytics
 import com.example.data.model.Phase3Analytics
 import com.example.data.model.Phase3Permissions
 import com.example.data.model.Phase3Validator
+import com.example.data.model.Phase4bValidator
 import com.example.data.model.School
 import com.example.data.model.SchoolClass
 import com.example.data.model.Student
 import com.example.data.model.UserRole
+import com.example.data.model.VerificationStatus
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.BadgeTone
 import com.example.ui.components.EmptyStateCard
@@ -158,11 +161,15 @@ fun Phase3StudentsScreen(
         verifiedImmediately: Boolean
     ) -> Unit,
     onUpdateParentLinkStatus: (ParentStudentLink, Student?, ParentLinkStatus) -> Unit,
+    accountInvites: List<AccountInviteRecord> = emptyList(),
+    onIssueInvite: (Student) -> Unit = {},
+    onToggleActivation: (Student, Boolean) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
-    val canAdmit = Phase3Permissions.canAdmitOrEditStudents(activeRole)
+    val isInstitutionApproved = school.verificationStatus == VerificationStatus.APPROVED.name
+    val canAdmit = Phase3Permissions.canAdmitOrEditStudents(activeRole) && isInstitutionApproved
     val canManageParents = Phase3Permissions.canManageParentLinks(activeRole)
     val canExport = Phase3Permissions.canExportAuthorizedRecords(activeRole)
     val canEditMedical = Phase3Permissions.canEditMedicalNotes(activeRole)
@@ -176,6 +183,7 @@ fun Phase3StudentsScreen(
     var currentPage by remember { mutableIntStateOf(0) }
     var showStudentForm by remember { mutableStateOf(false) }
     var editingStudent by remember { mutableStateOf<Student?>(null) }
+    var inviteDialogStudent by remember { mutableStateOf<Student?>(null) }
 
     val metrics = remember(students, todayDateKey) {
         Phase3Analytics.computeStudentDashboard(students, recentCutoffPrefix = todayDateKey.take(7))
@@ -220,6 +228,17 @@ fun Phase3StudentsScreen(
             val csv = Phase3Analytics.buildStudentsCsv(filtered)
             PdfExportHelper.writeCsvToUri(context, uri, csv)
                 .onSuccess { onNotify("Exported ${filtered.size} student record(s) to CSV") }
+                .onFailure { onNotify(it.localizedMessage ?: "CSV export failed") }
+        }
+    }
+
+    val exportIdsCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val csv = Phase4bValidator.buildGeneratedIdsCsv(filtered, emptyList(), accountInvites)
+            PdfExportHelper.writeCsvToUri(context, uri, csv)
+                .onSuccess { onNotify("Exported Student Generated IDs CSV") }
                 .onFailure { onNotify(it.localizedMessage ?: "CSV export failed") }
         }
     }
@@ -290,6 +309,22 @@ fun Phase3StudentsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     item { Spacer(modifier = Modifier.height(4.dp)) }
+
+                    if (!isInstitutionApproved && Phase3Permissions.canAdmitOrEditStudents(activeRole)) {
+                        item {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = AmberWarning.copy(alpha = 0.14f)),
+                                border = BorderStroke(1.dp, AmberWarning)
+                            ) {
+                                Text(
+                                    text = strings.approvalGateBanner,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                    }
 
                     // Student Dashboard KPIs
                     item {
@@ -427,6 +462,14 @@ fun Phase3StudentsScreen(
                                         Icon(Icons.Filled.Download, contentDescription = null)
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("CSV")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { exportIdsCsvLauncher.launch("student_ids_${school.joinCode}.csv") },
+                                        modifier = Modifier.testTag("export_student_ids_csv_button")
+                                    ) {
+                                        Icon(Icons.Filled.Download, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("IDs")
                                     }
                                 }
                             }
@@ -578,12 +621,45 @@ fun Phase3StudentsScreen(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.padding(top = 4.dp)
+                                            ) {
+                                                if (student.generatedId.isNotBlank()) {
+                                                    StatusPillBadge(label = student.generatedId, tone = BadgeTone.INFO)
+                                                }
+                                                val actTone = when (student.activationStatus) {
+                                                    "ACTIVE" -> BadgeTone.SUCCESS
+                                                    "INVITED" -> BadgeTone.WARNING
+                                                    "DEACTIVATED" -> BadgeTone.DANGER
+                                                    else -> BadgeTone.INFO
+                                                }
+                                                StatusPillBadge(label = student.activationStatus, tone = actTone)
+                                            }
                                         }
                                     }
-                                    StatusPillBadge(
-                                        label = if (student.archived && student.status != "TRANSFERRED") "ARCHIVED" else student.status,
-                                        tone = badgeTone
-                                    )
+                                    Column(
+                                        horizontalAlignment = Alignment.End,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        StatusPillBadge(
+                                            label = if (student.archived && student.status != "TRANSFERRED") "ARCHIVED" else student.status,
+                                            tone = badgeTone
+                                        )
+                                        if (canAdmit) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                TextButton(onClick = { inviteDialogStudent = student }) {
+                                                    Text(if (student.generatedId.isBlank()) (if (isHindi) "ID बनाएँ" else "Gen ID") else (if (isHindi) "कोड" else "Code"))
+                                                }
+                                                if (student.generatedId.isNotBlank()) {
+                                                    val isDeactivated = student.activationStatus == "DEACTIVATED"
+                                                    TextButton(onClick = { onToggleActivation(student, isDeactivated) }) {
+                                                        Text(if (isDeactivated) (if (isHindi) "सक्रिय" else "Activate") else (if (isHindi) "निष्क्रिय" else "Deactivate"))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -624,6 +700,46 @@ fun Phase3StudentsScreen(
                     pPhone, secPhone, pEmail, rel, gAddr, emerg, medAllergies, medCond, medInstr
                 )
                 showStudentForm = false
+            }
+        )
+    }
+
+    val inviteStudent = inviteDialogStudent
+    if (inviteStudent != null) {
+        val currentStu = students.firstOrNull { it.id == inviteStudent.id } ?: inviteStudent
+        val inv = accountInvites.firstOrNull { it.entityId == currentStu.id || (currentStu.generatedId.isNotBlank() && it.generatedId == currentStu.generatedId) }
+        AlertDialog(
+            onDismissRequest = { inviteDialogStudent = null },
+            title = { Text("${strings.generatedIdLabel}: ${currentStu.fullName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${strings.generatedIdLabel}: ${currentStu.generatedId.ifBlank { "Not generated yet" }}", fontWeight = FontWeight.Bold)
+                    Text("Status: ${currentStu.activationStatus}")
+                    if (inv != null && inv.activationCode.isNotBlank()) {
+                        Text("${strings.activationCodeLabel}: ${inv.activationCode}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            if (isHindi) "छात्र Google से साइन इन करके इस ID और वन-टाइम कोड से खाता सक्रिय कर सकता है।"
+                            else "Share this Generated ID and one-time Activation Code with the student to activate via Google Sign-In.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    } else {
+                        Text(
+                            if (isHindi) "नया वन-टाइम एक्टिवेशन कोड जनरेट करने के लिए नीचे क्लिक करें।"
+                            else "Issue or reissue a one-time activation code for this student.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (canAdmit) {
+                    Button(onClick = { onIssueInvite(currentStu) }) {
+                        Text(if (currentStu.generatedId.isBlank()) (if (isHindi) "ID व कोड बनाएँ" else "Generate ID & Code") else (if (isHindi) "नया कोड जारी करें" else "Reissue Code"))
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { inviteDialogStudent = null }) { Text(strings.cancel) }
             }
         )
     }

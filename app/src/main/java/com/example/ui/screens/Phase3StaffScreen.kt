@@ -74,12 +74,14 @@ import com.example.data.model.StaffCategory
 import com.example.data.model.StaffMember
 import com.example.data.model.Teacher
 import com.example.data.model.UserRole
+import com.example.data.model.VerificationStatus
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.BadgeTone
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.KpiMetricCard
 import com.example.ui.components.StatusPillBadge
 import com.example.ui.components.formatInr
+import com.example.ui.theme.AmberWarning
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.RoseDanger
 import com.example.util.PdfExportHelper
@@ -126,7 +128,8 @@ fun Phase3StaffScreen(
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
-    val canManage = Phase3Permissions.canManageStaff(activeRole)
+    val isInstitutionApproved = school.verificationStatus == VerificationStatus.APPROVED.name
+    val canManage = Phase3Permissions.canManageStaff(activeRole) && isInstitutionApproved
     val canSeeSalary = Phase3Permissions.canViewSensitiveSalaryData(activeRole)
     val canRestrictedDocs = Phase3Permissions.canAccessRestrictedDocuments(activeRole)
 
@@ -200,6 +203,23 @@ fun Phase3StaffScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item { Spacer(modifier = Modifier.height(4.dp)) }
+
+            if (!isInstitutionApproved && Phase3Permissions.canManageStaff(activeRole)) {
+                item {
+                    Card(
+                        modifier = Modifier.widthIn(max = 920.dp),
+                        colors = CardDefaults.cardColors(containerColor = AmberWarning.copy(alpha = 0.14f)),
+                        border = BorderStroke(1.dp, AmberWarning)
+                    ) {
+                        Text(
+                            text = strings.approvalGateBanner,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
 
             item {
                 Column(modifier = Modifier.widthIn(max = 920.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

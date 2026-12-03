@@ -224,7 +224,7 @@ fun RoleDashboardScreen(
                             color = MaterialTheme.colorScheme.surface
                         ) {
                             Text(
-                                text = "${strings.joinCodeShareLabel}: ${school.joinCode}",
+                                text = "${school.institutionType} • ${school.institutionCode.ifBlank { school.joinCode }} • ${strings.joinCodeShareLabel}: ${school.joinCode}",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
@@ -255,7 +255,8 @@ fun RoleDashboardScreen(
                         fees = fees,
                         notifications = notifications,
                         onSubmitPaymentRef = onSubmitPaymentRef,
-                        onNavigateTab = onNavigateTab
+                        onNavigateTab = onNavigateTab,
+                        onNavigateSection = onNavigateSection
                     )
                 }
 
@@ -267,7 +268,8 @@ fun RoleDashboardScreen(
                         attendance = attendance,
                         fees = fees,
                         notifications = notifications,
-                        onNavigateTab = onNavigateTab
+                        onNavigateTab = onNavigateTab,
+                        onNavigateSection = onNavigateSection
                     )
                 }
 
@@ -308,6 +310,16 @@ fun RoleDashboardScreen(
                         ) {
                             Text(strings.sendNotice)
                         }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.HOMEWORK) }) { Text(strings.homeworkTabLabel) }
+                        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.EXAMINATIONS) }) { Text(strings.examsResultsTabLabel) }
+                        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.TIMETABLE) }) { Text(strings.timetableTabLabel) }
+                        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.CALENDAR) }) { Text(strings.calendarTabLabel) }
+                        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.MESSAGES) }) { Text(strings.messagesTabLabel) }
                     }
                 }
 
@@ -416,6 +428,21 @@ fun RoleDashboardScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(strings.schoolSettingsTitle)
                         }
+                        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.HOMEWORK) }) {
+                            Text(strings.homeworkTabLabel)
+                        }
+                        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.EXAMINATIONS) }) {
+                            Text(strings.examsResultsTabLabel)
+                        }
+                        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.TIMETABLE) }) {
+                            Text(strings.timetableTabLabel)
+                        }
+                        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.CALENDAR) }) {
+                            Text(strings.calendarTabLabel)
+                        }
+                        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.MESSAGES) }) {
+                            Text(strings.messagesTabLabel)
+                        }
                         OutlinedButton(onClick = onOpenSupportDialog) {
                             Icon(Icons.Filled.SupportAgent, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -455,8 +482,8 @@ fun RoleDashboardScreen(
                         }
                     }
 
-                    // Campus Members & Access Approval Queue for School Owner / Admin
-                    if (schoolMembers.isNotEmpty() && (activeRole == UserRole.SCHOOL_OWNER || activeRole == UserRole.SCHOOL_ADMIN || activeRole == UserRole.SUPER_ADMIN)) {
+                    // Campus Members & Access Approval Queue for School/College Owner / Admin
+                    if (schoolMembers.isNotEmpty() && activeRole in listOf(UserRole.SCHOOL_OWNER, UserRole.SCHOOL_ADMIN, UserRole.COLLEGE_ADMIN, UserRole.SUPER_ADMIN)) {
                         SectionHeader(title = strings.membersDirectoryTitle)
                         schoolMembers.forEach { member ->
                             val mStatus = MembershipStatus.fromRaw(member.status)
@@ -652,7 +679,8 @@ private fun ParentDashboardSection(
     fees: List<FeeRecord>,
     notifications: List<SchoolNotification>,
     onSubmitPaymentRef: (FeeRecord, String, String) -> Unit,
-    onNavigateTab: (MainTab) -> Unit
+    onNavigateTab: (MainTab) -> Unit,
+    onNavigateSection: (SchoolNavSection) -> Unit
 ) {
     val strings = LocalAppStrings.current
     var selectedStudentId by remember(students) { mutableStateOf(students.firstOrNull()?.id ?: "") }
@@ -742,12 +770,26 @@ private fun ParentDashboardSection(
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(strings.digitalIdCardTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 Text("${selectedChild.fullName} • ${selectedChild.className}-${selectedChild.section}", style = MaterialTheme.typography.bodySmall)
+                if (selectedChild.generatedId.isNotBlank()) {
+                    Text("${strings.generatedIdLabel}: ${selectedChild.generatedId}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { onNavigateTab(MainTab.ATTENDANCE) }) { Text(strings.navAttendance) }
                     OutlinedButton(onClick = { onNavigateTab(MainTab.FEES) }) { Text(strings.navFees) }
                 }
             }
         }
+    }
+
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.HOMEWORK) }) { Text(strings.homeworkTabLabel) }
+        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.EXAMINATIONS) }) { Text(strings.examsResultsTabLabel) }
+        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.TIMETABLE) }) { Text(strings.timetableTabLabel) }
+        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.CALENDAR) }) { Text(strings.calendarTabLabel) }
+        OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.MESSAGES) }) { Text(strings.messagesTabLabel) }
     }
 
     SectionHeader(title = strings.navFees)
@@ -868,6 +910,7 @@ private fun ParentDashboardSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StudentDashboardSection(
     isHindi: Boolean,
@@ -876,7 +919,8 @@ private fun StudentDashboardSection(
     attendance: List<AttendanceRecord>,
     fees: List<FeeRecord>,
     notifications: List<SchoolNotification>,
-    onNavigateTab: (MainTab) -> Unit
+    onNavigateTab: (MainTab) -> Unit,
+    onNavigateSection: (SchoolNavSection) -> Unit
 ) {
     val strings = LocalAppStrings.current
     val student = students.firstOrNull()
@@ -905,6 +949,9 @@ private fun StudentDashboardSection(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(student.fullName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text("${student.className}-${student.section} • Roll #${student.rollNumber} • Adm: ${student.admissionNo}", style = MaterialTheme.typography.bodyMedium)
+            if (student.generatedId.isNotBlank()) {
+                Text("${strings.generatedIdLabel}: ${student.generatedId}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            }
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 KpiMetricCard(
                     title = strings.todaysAttendance,
@@ -930,6 +977,16 @@ private fun StudentDashboardSection(
                 OutlinedButton(onClick = { onNavigateTab(MainTab.FEES) }, modifier = Modifier.weight(1f)) {
                     Text(strings.navFees)
                 }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.HOMEWORK) }) { Text(strings.homeworkTabLabel) }
+                OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.EXAMINATIONS) }) { Text(strings.examsResultsTabLabel) }
+                OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.TIMETABLE) }) { Text(strings.timetableTabLabel) }
+                OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.CALENDAR) }) { Text(strings.calendarTabLabel) }
+                OutlinedButton(onClick = { onNavigateSection(SchoolNavSection.MESSAGES) }) { Text(strings.messagesTabLabel) }
             }
         }
     }

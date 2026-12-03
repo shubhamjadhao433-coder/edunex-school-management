@@ -187,7 +187,7 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
     );
   }
 
-  const isLeadership = ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL"].includes(activeRole);
+  const isLeadership = ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "COLLEGE_ADMIN", "PRINCIPAL"].includes(activeRole);
   const canManageFees = isLeadership || activeRole === "ACCOUNTANT";
 
   if (section === "ATTENDANCE") {
@@ -406,6 +406,11 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
       if (deepLink === "ATTENDANCE") return "/dashboard/attendance";
       if (deepLink === "STUDENTS") return "/dashboard/students";
       if (deepLink === "PROFILE") return "/dashboard/profile";
+      if (deepLink === "HOMEWORK") return "/dashboard/homework";
+      if (deepLink === "EXAMINATIONS") return "/dashboard/examinations";
+      if (deepLink === "TIMETABLE") return "/dashboard/timetable";
+      if (deepLink === "CALENDAR") return "/dashboard/calendar";
+      if (deepLink === "MESSAGES") return "/dashboard/messages";
       return null;
     };
 
@@ -726,10 +731,14 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
     return (
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <div className="card">
-          <h2 style={{ marginTop: 0 }}>{school.schoolName}</h2>
+          <h2 style={{ marginTop: 0 }}>
+            {school.schoolName} <span className="badge">{school.institutionType || "SCHOOL"}</span>
+          </h2>
           <p style={{ color: "var(--text-muted)" }}>
-            Join Code: <strong>{school.joinCode}</strong> • Affiliation: {school.affiliationBoard} • Reg No:{" "}
+            Code: <strong>{school.institutionCode || school.joinCode}</strong> • Join Code: <strong>{school.joinCode}</strong> • Affiliation: {school.affiliationBoard} • Reg No:{" "}
             {school.registrationNumber}
+            <br />
+            Admin: {school.authorizedAdminName || school.principalName} • Recognition: {school.recognitionDetails || "—"}
             <br />
             {school.address}, {school.district}, {school.state} - {school.pinCode}
           </p>
@@ -920,6 +929,7 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
                   </div>
                   <div style={{ fontSize: 13, color: "var(--text-muted)" }}>
                     Admission No: <strong>{primaryStudent.admissionNo}</strong>
+                    {primaryStudent.generatedId ? ` • ID: ${primaryStudent.generatedId}` : ""}
                   </div>
                   <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
                     <button
@@ -968,6 +978,21 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
               </button>
               <button type="button" className="btn" onClick={() => navigate("/dashboard/fees")}>
                 Fees & Receipts
+              </button>
+              <button type="button" className="btn" onClick={() => navigate("/dashboard/homework")}>
+                {t(lang, "homework")}
+              </button>
+              <button type="button" className="btn" onClick={() => navigate("/dashboard/examinations")}>
+                {t(lang, "examinations")}
+              </button>
+              <button type="button" className="btn" onClick={() => navigate("/dashboard/timetable")}>
+                {t(lang, "timetable")}
+              </button>
+              <button type="button" className="btn" onClick={() => navigate("/dashboard/calendar")}>
+                {t(lang, "calendar")}
+              </button>
+              <button type="button" className="btn" onClick={() => navigate("/dashboard/messages")}>
+                {t(lang, "messages")}
               </button>
               <button type="button" className="btn" onClick={() => navigate("/dashboard/notifications")}>
                 Notifications
@@ -1073,6 +1098,21 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
                 Fees
               </button>
             )}
+            <button type="button" className="btn" onClick={() => navigate("/dashboard/homework")}>
+              {t(lang, "homework")}
+            </button>
+            <button type="button" className="btn" onClick={() => navigate("/dashboard/examinations")}>
+              {t(lang, "examinations")}
+            </button>
+            <button type="button" className="btn" onClick={() => navigate("/dashboard/timetable")}>
+              {t(lang, "timetable")}
+            </button>
+            <button type="button" className="btn" onClick={() => navigate("/dashboard/calendar")}>
+              {t(lang, "calendar")}
+            </button>
+            <button type="button" className="btn" onClick={() => navigate("/dashboard/messages")}>
+              {t(lang, "messages")}
+            </button>
             <button type="button" className="btn" onClick={() => navigate("/dashboard/notifications")}>
               Notifications
             </button>
@@ -1084,7 +1124,7 @@ export const SchoolDashboardPage: React.FC<SchoolDashboardPageProps> = ({
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <CheckCircle2 size={18} color="var(--teal)" />
             <span>
-              Verification: <strong>{school.verificationStatus}</strong> • Join Code: <strong>{school.joinCode}</strong>
+              {school.institutionType || "SCHOOL"} ({school.institutionCode || school.joinCode}) • Verification: <strong>{school.verificationStatus}</strong> • Join Code: <strong>{school.joinCode}</strong>
             </span>
           </div>
         </div>

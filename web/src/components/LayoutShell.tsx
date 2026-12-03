@@ -1,9 +1,13 @@
 import React, { useState } from "react";
 import {
+  Award,
   Bell,
   BookOpen,
+  BookOpenCheck,
   Building2,
   CalendarCheck,
+  CalendarDays,
+  Clock,
   CreditCard,
   GraduationCap,
   HelpCircle,
@@ -14,6 +18,7 @@ import {
   Link2,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
   QrCode,
   Search,
@@ -87,7 +92,7 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
     ? notifications.filter((n) => !(n.readByUids || []).includes(userUid)).length
     : notifications.length;
 
-  const isLeadership = ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "PRINCIPAL"].includes(activeRole);
+  const isLeadership = ["SUPER_ADMIN", "SCHOOL_OWNER", "SCHOOL_ADMIN", "COLLEGE_ADMIN", "PRINCIPAL"].includes(activeRole);
   const isStudent = activeRole === "STUDENT";
   const isParent = activeRole === "PARENT";
   const isTeacher = activeRole === "TEACHER";
@@ -144,6 +149,36 @@ export const LayoutShell: React.FC<LayoutShellProps> = ({
       label: t(lang, "fees"),
       icon: <IndianRupee size={18} />,
       show: isLeadership || isAccountant || isParent || isStudent,
+    },
+    {
+      path: "/dashboard/homework",
+      label: t(lang, "homework"),
+      icon: <BookOpenCheck size={18} />,
+      show: isLeadership || isTeacher || isParent || isStudent,
+    },
+    {
+      path: "/dashboard/examinations",
+      label: t(lang, "examinations"),
+      icon: <Award size={18} />,
+      show: isLeadership || isTeacher || isParent || isStudent,
+    },
+    {
+      path: "/dashboard/timetable",
+      label: t(lang, "timetable"),
+      icon: <Clock size={18} />,
+      show: isLeadership || isTeacher || isParent || isStudent,
+    },
+    {
+      path: "/dashboard/calendar",
+      label: t(lang, "calendar"),
+      icon: <CalendarDays size={18} />,
+      show: isLeadership || isTeacher || isParent || isStudent,
+    },
+    {
+      path: "/dashboard/messages",
+      label: t(lang, "messages"),
+      icon: <MessageSquare size={18} />,
+      show: isLeadership || isTeacher || isParent || isStudent,
     },
     { path: "/dashboard/notifications", label: t(lang, "notifications"), icon: <Bell size={18} />, show: true },
     { path: "/dashboard/subscription", label: t(lang, "subscription"), icon: <CreditCard size={18} />, show: isLeadership },

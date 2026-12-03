@@ -1,16 +1,19 @@
 import React, { useMemo, useState } from "react";
-import { Download, Link2, Plus, UserCheck, Users } from "lucide-react";
+import { Download, KeyRound, Link2, Lock, Plus, ShieldAlert, Unlock, UserCheck, Users } from "lucide-react";
 import { t, type AppLang } from "../i18n/strings";
 import {
   buildStudentsCsv,
   Phase3Permissions,
+  Phase4bHelpers,
   type AcademicYear,
+  type AccountInviteRecord,
   type ClassSection,
   type ParentLinkStatus,
   type ParentStudentLink,
   type School,
   type SchoolClass,
   type Student,
+  type Teacher,
   type UserRole,
 } from "../types/edunex";
 
@@ -76,6 +79,10 @@ interface StudentsPageProps {
     }
   ) => Promise<void>;
   onUpdateLinkStatus: (link: ParentStudentLink, status: ParentLinkStatus) => Promise<void>;
+  teachers?: Teacher[];
+  accountInvites?: AccountInviteRecord[];
+  onIssueInvite?: (student: Student) => Promise<{ generatedId: string; activationCode: string } | null>;
+  onToggleActivation?: (student: Student, activate: boolean) => Promise<void>;
 }
 
 export const StudentsPage: React.FC<StudentsPageProps> = ({
@@ -94,12 +101,17 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
   onArchiveStudent,
   onLinkParent,
   onUpdateLinkStatus,
+  teachers = [],
+  accountInvites = [],
+  onIssueInvite,
+  onToggleActivation,
 }) => {
   const [classFilter, setClassFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState<"ACTIVE_ONLY" | "ARCHIVED" | "ALL">("ACTIVE_ONLY");
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Student | null>(null);
   const [formErr, setFormErr] = useState<string | null>(null);
+  const [issuedCred, setIssuedCred] = useState<{ name: string; generatedId: string; activationCode: string } | null>(null);
 
   const today = new Date().toISOString().slice(0, 10);
   const [form, setForm] = useState({
@@ -139,6 +151,7 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
   const canManage = Phase3Permissions.canManageStudents(activeRole);
   const canExport = Phase3Permissions.canExportAuthorizedRecords(activeRole);
   const canWriteMedical = Phase3Permissions.canEditMedicalNotes(activeRole);
+  const isInstitutionApproved = !school || school.verificationStatus === "APPROVED";
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -221,6 +234,17 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
     const a = document.createElement("a");
     a.href = url;
     a.download = `edunex_students_${today}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadGeneratedIdsCsv = () => {
+    const csv = Phase4bHelpers.buildGeneratedIdsCsv(students, teachers, accountInvites);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `edunex_generated_ids_${today}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -361,6 +385,27 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+      {!isInstitutionApproved && school && (
+        <div className="banner banner-error" role="status">
+          <ShieldAlert size={16} />
+          <span>
+            Institution registration is <strong>{school.verificationStatus}</strong>. Super Admin approval is required before admitting students or issuing Generated IDs.
+          </span>
+        </div>
+      )}
+
+      {issuedCred && (
+        <div className="banner banner-info" role="status">
+          <span>
+            One-time code issued for <strong>{issuedCred.name}</strong>: ID <code>{issuedCred.generatedId}</code> • Code{" "}
+            <code>{issuedCred.activationCode}</code>
+          </span>
+          <button type="button" className="btn btn-sm" onClick={() => setIssuedCred(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <div className="kpi-grid">
         <div className="kpi-card">
           <span className="kpi-label">Total Students</span>
@@ -402,12 +447,22 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
               <option value="ALL">All</option>
             </select>
             {canExport && (
-              <button type="button" className="btn btn-sm" onClick={handleDownloadCsv}>
-                <Download size={14} /> {t(lang, "exportCsv")}
-              </button>
+              <>
+                <button type="button" className="btn btn-sm" onClick={handleDownloadCsv}>
+                  <Download size={14} /> {t(lang, "exportCsv")}
+                </button>
+                <button type="button" className="btn btn-sm" onClick={handleDownloadGeneratedIdsCsv}>
+                  <Download size={14} /> Export IDs CSV
+                </button>
+              </>
             )}
             {canManage && (
-              <button type="button" className="btn btn-primary btn-sm" onClick={openNew}>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={!isInstitutionApproved}
+                onClick={openNew}
+              >
                 <Plus size={14} /> Admit Student
               </button>
             )}
@@ -418,7 +473,7 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
           <table>
             <thead>
               <tr>
-                <th>Admission No</th>
+                <th>Admission / Generated ID</th>
                 <th>Name</th>
                 <th>Class / Section</th>
                 <th>Guardian</th>
@@ -429,7 +484,12 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
             <tbody>
               {filtered.map((s) => (
                 <tr key={s.id}>
-                  <td>{s.admissionNo}</td>
+                  <td>
+                    <div>{s.admissionNo}</div>
+                    {s.generatedId && (
+                      <div style={{ fontSize: 11, color: "var(--primary)", fontWeight: 700 }}>{s.generatedId}</div>
+                    )}
+                  </td>
                   <td>
                     <button
                       type="button"
@@ -447,9 +507,16 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
                     {s.parentName} • {s.parentPhone}
                   </td>
                   <td>
-                    <span className={`badge ${s.archived ? "badge-warn" : "badge-success"}`}>
-                      {s.archived ? "ARCHIVED" : s.status}
-                    </span>
+                    <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                      <span className={`badge ${s.archived ? "badge-warn" : "badge-success"}`}>
+                        {s.archived ? "ARCHIVED" : s.status}
+                      </span>
+                      {s.activationStatus && (
+                        <span className={`badge ${s.activationStatus === "ACTIVE" ? "badge-success" : "badge-primary"}`}>
+                          {s.activationStatus}
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td>
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -458,6 +525,35 @@ export const StudentsPage: React.FC<StudentsPageProps> = ({
                       </button>
                       {canManage && (
                         <>
+                          {onIssueInvite && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              disabled={!isInstitutionApproved}
+                              onClick={async () => {
+                                const res = await onIssueInvite(s);
+                                if (res) {
+                                  setIssuedCred({
+                                    name: s.fullName,
+                                    generatedId: res.generatedId,
+                                    activationCode: res.activationCode,
+                                  });
+                                }
+                              }}
+                            >
+                              <KeyRound size={13} /> {s.generatedId ? "Reissue Code" : "Issue ID"}
+                            </button>
+                          )}
+                          {onToggleActivation && s.generatedId && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => onToggleActivation(s, s.activationStatus === "DEACTIVATED")}
+                            >
+                              {s.activationStatus === "DEACTIVATED" ? <Unlock size={13} /> : <Lock size={13} />}
+                              <span>{s.activationStatus === "DEACTIVATED" ? "Activate" : "Deactivate"}</span>
+                            </button>
+                          )}
                           <button type="button" className="btn btn-sm" onClick={() => openEdit(s)}>
                             Edit
                           </button>

@@ -153,7 +153,7 @@ service cloud.firestore {
              data.schoolType is string && data.schoolType.size() >= 2 && data.schoolType.size() <= 40 &&
              data.registrationNumber is string && data.registrationNumber.size() >= 2 && data.registrationNumber.size() <= 60 &&
              data.affiliationBoard is string && data.affiliationBoard.size() >= 2 && data.affiliationBoard.size() <= 80 &&
-             data.studentStrength is int && data.studentStrength >= 1 && data.studentStrength <= 100000 &&
+             data.studentStrength is int && data.studentStrength >= 1 && data.studentStrength <= 200000 &&
              data.address is string && data.address.size() >= 3 && data.address.size() <= 200 &&
              data.district is string && data.district.size() >= 2 && data.district.size() <= 80 &&
              (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
@@ -398,7 +398,7 @@ service cloud.firestore {
       return data.schoolId == pathSchoolId &&
              data.schoolOwnerId is string && data.schoolOwnerId.size() >= 1 && data.schoolOwnerId.size() <= 128 &&
              isValidAccessibleUids(data.accessibleUids) &&
-             data.title is string && data.title.size() >= 2 && data.title.size() <= 100 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
              data.message is string && data.message.size() >= 2 && data.message.size() <= 500 &&
              data.category in ['ANNOUNCEMENT', 'FEE_ALERT', 'ATTENDANCE', 'VERIFICATION', 'HOMEWORK', 'EXAM', 'RESULT', 'ACCOUNT_ACTIVATION', 'MESSAGE'] &&
              data.targetRole in ['ALL', 'SCHOOL_ADMIN', 'COLLEGE_ADMIN', 'TEACHER', 'PARENT', 'STUDENT', 'ACCOUNTANT'] &&
@@ -562,8 +562,8 @@ service cloud.firestore {
                        isValidId(claimId) &&
                        incoming().generatedId == claimId &&
                        incoming().schoolId is string && isValidId(incoming().schoolId) &&
-                       incoming().targetRole in ['STUDENT', 'TEACHER', 'SCHOOL_ADMIN', 'COLLEGE_ADMIN'] &&
-                       incoming().targetDocId is string && incoming().targetDocId.size() >= 1 &&
+                       incoming().role in ['STUDENT', 'TEACHER', 'SCHOOL_ADMIN', 'COLLEGE_ADMIN'] &&
+                       incoming().entityId is string && incoming().entityId.size() >= 1 &&
                        incoming().activationCodeHash is string && incoming().activationCodeHash.size() >= 16 &&
                        incoming().activationStatus in ['INVITED', 'ACTIVE'] &&
                        isValidTimestamp(incoming().createdAt) &&
@@ -575,8 +575,8 @@ service cloud.firestore {
                        isValidId(claimId) &&
                        incoming().generatedId == existing().generatedId &&
                        incoming().schoolId == existing().schoolId &&
-                       incoming().targetRole == existing().targetRole &&
-                       incoming().targetDocId == existing().targetDocId &&
+                       incoming().role == existing().role &&
+                       incoming().entityId == existing().entityId &&
                        incoming().createdAt == existing().createdAt &&
                        isValidTimestamp(incoming().updatedAt) && (
                          isSuperAdmin() ||
@@ -1513,7 +1513,7 @@ service cloud.firestore {
         );
         allow create: if isSignedIn() && isValidId(schoolId) && isValidId(subId) &&
                          isValidPhase3Base(incoming(), schoolId) &&
-                         incoming().homeworkId is string && incoming().studentId is string && (
+                         incoming().assignmentId is string && incoming().studentId is string && (
                            isSuperAdmin() ||
                            isAuthorizedSchoolAdminOrOwner(schoolId) ||
                            hasActiveMemberRole(schoolId, ['TEACHER']) ||
@@ -1535,7 +1535,7 @@ service cloud.firestore {
                              existing().studentUid == request.auth.uid &&
                              incoming().studentUid == existing().studentUid &&
                              incoming().status in ['SUBMITTED', 'RESUBMITTED'] &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['submissionText', 'attachmentName', 'status', 'submittedAt', 'updatedAt'])
+                             incoming().diff(existing()).affectedKeys().hasOnly(['submissionNote', 'attachmentName', 'status', 'updatedAt'])
                            )
                          );
         allow delete: if isSignedIn() && isSuperAdmin();
@@ -1545,8 +1545,8 @@ service cloud.firestore {
         allow get, list: if isSignedIn() && (isSuperAdmin() || isSchoolMemberOrOwner(schoolId));
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(examId) &&
                                  isValidPhase3Base(incoming(), schoolId) &&
-                                 incoming().title is string && incoming().title.size() >= 2 &&
-                                 incoming().subjectName is string && incoming().subjectName.size() >= 1 &&
+                                 incoming().examName is string && incoming().examName.size() >= 2 &&
+                                 incoming().subject is string && incoming().subject.size() >= 1 &&
                                  (isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId) || hasActiveMemberRole(schoolId, ['TEACHER']));
         allow delete: if isSignedIn() && (isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId));
       }
@@ -1585,7 +1585,7 @@ service cloud.firestore {
         allow get, list: if isSignedIn() && (isSuperAdmin() || isSchoolMemberOrOwner(schoolId));
         allow create, update: if isSignedIn() && isValidId(schoolId) && isValidId(entryId) &&
                                  isValidPhase3Base(incoming(), schoolId) &&
-                                 incoming().className is string && incoming().subjectName is string &&
+                                 incoming().className is string && incoming().subject is string &&
                                  (isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId) || hasActiveMemberRole(schoolId, ['TEACHER']));
         allow delete: if isSignedIn() && (isSuperAdmin() || isAuthorizedSchoolAdminOrOwner(schoolId));
       }
@@ -1606,8 +1606,8 @@ service cloud.firestore {
           (resource != null && (
             existing().schoolOwnerId == request.auth.uid ||
             existing().senderUid == request.auth.uid ||
-            ('recipientUids' in existing() && request.auth.uid in existing().recipientUids) ||
-            request.auth.uid in existing().accessibleUids
+            existing().recipientUid == request.auth.uid ||
+            ('participantUids' in existing() && request.auth.uid in existing().participantUids)
           ))
         );
         allow list: if isSignedIn() && (
@@ -1615,13 +1615,14 @@ service cloud.firestore {
           isAuthorizedSchoolAdminOrOwner(schoolId) ||
           resource.data.schoolOwnerId == request.auth.uid ||
           resource.data.senderUid == request.auth.uid ||
-          ('recipientUids' in resource.data && request.auth.uid in resource.data.recipientUids) ||
-          request.auth.uid in resource.data.accessibleUids
+          resource.data.recipientUid == request.auth.uid ||
+          ('participantUids' in resource.data && request.auth.uid in resource.data.participantUids)
         );
         allow create: if isSignedIn() && isValidId(schoolId) && isValidId(msgId) &&
                          isValidPhase3Base(incoming(), schoolId) &&
                          incoming().senderUid == request.auth.uid &&
-                         incoming().messageText is string && incoming().messageText.size() >= 1 &&
+                         incoming().recipientUid is string && incoming().recipientUid.size() >= 1 &&
+                         incoming().body is string && incoming().body.size() >= 1 &&
                          isSchoolMemberOrOwner(schoolId);
         allow update: if isSignedIn() && isValidId(schoolId) && isValidId(msgId) &&
                          incoming().schoolId == existing().schoolId &&
@@ -1629,7 +1630,8 @@ service cloud.firestore {
                          (
                            isSuperAdmin() ||
                            isAuthorizedSchoolAdminOrOwner(schoolId) ||
-                           ('recipientUids' in existing() && request.auth.uid in existing().recipientUids)
+                           existing().recipientUid == request.auth.uid ||
+                           ('participantUids' in existing() && request.auth.uid in existing().participantUids)
                          ) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['readByUids', 'updatedAt']);
         allow delete: if isSignedIn() && isSuperAdmin();

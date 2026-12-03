@@ -54,6 +54,7 @@ export const SuperAdminPage: React.FC<SuperAdminPageProps> = ({
   onUpdateTicket,
 }) => {
   const [tab, setTab] = useState<"OVERVIEW" | "SCHOOLS" | "VERIFICATION" | "PLANS" | "SUPPORT">("OVERVIEW");
+  const [instFilter, setInstFilter] = useState<"ALL" | "SCHOOL" | "COLLEGE">("ALL");
   const [stateFilter, setStateFilter] = useState("ALL");
   const [verifFilter, setVerifFilter] = useState("ALL");
   const [subFilter, setSubFilter] = useState("ALL");
@@ -85,18 +86,21 @@ export const SuperAdminPage: React.FC<SuperAdminPageProps> = ({
   const filteredSchools = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return schools.filter((s) => {
+      const instType = (s.institutionType || "SCHOOL").toUpperCase();
+      const matchesInst = instFilter === "ALL" || instType === instFilter;
       const matchesQ =
         !q ||
         s.schoolName.toLowerCase().includes(q) ||
         s.registrationNumber.toLowerCase().includes(q) ||
         s.district.toLowerCase().includes(q) ||
-        s.joinCode.toLowerCase().includes(q);
+        s.joinCode.toLowerCase().includes(q) ||
+        (s.institutionCode || "").toLowerCase().includes(q);
       const matchesState = stateFilter === "ALL" || s.state === stateFilter;
       const matchesVerif = verifFilter === "ALL" || s.verificationStatus === verifFilter;
       const matchesSub = subFilter === "ALL" || s.subscriptionStatus === subFilter;
-      return matchesQ && matchesState && matchesVerif && matchesSub;
+      return matchesInst && matchesQ && matchesState && matchesVerif && matchesSub;
     });
-  }, [schools, searchQuery, stateFilter, verifFilter, subFilter]);
+  }, [schools, searchQuery, instFilter, stateFilter, verifFilter, subFilter]);
 
   if (!isSuperAdmin) {
     return (
@@ -214,6 +218,17 @@ export const SuperAdminPage: React.FC<SuperAdminPageProps> = ({
       {(tab === "SCHOOLS" || tab === "VERIFICATION") && (
         <div className="card" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            <select
+              className="select"
+              style={{ maxWidth: 180 }}
+              aria-label="Filter by institution type"
+              value={instFilter}
+              onChange={(e) => setInstFilter(e.target.value as "ALL" | "SCHOOL" | "COLLEGE")}
+            >
+              <option value="ALL">All Institutions</option>
+              <option value="SCHOOL">Schools Only</option>
+              <option value="COLLEGE">Colleges Only</option>
+            </select>
             <select className="select" style={{ maxWidth: 200 }} value={stateFilter} onChange={(e) => setStateFilter(e.target.value)}>
               <option value="ALL">All States</option>
               {states.map((s) => (
@@ -243,7 +258,7 @@ export const SuperAdminPage: React.FC<SuperAdminPageProps> = ({
             <table>
               <thead>
                 <tr>
-                  <th>School</th>
+                  <th>Institution</th>
                   <th>Location</th>
                   <th>Plan</th>
                   <th>Verification</th>
@@ -261,9 +276,10 @@ export const SuperAdminPage: React.FC<SuperAdminPageProps> = ({
                   .map((school) => (
                     <tr key={school.id}>
                       <td>
-                        <strong>{school.schoolName}</strong>
+                        <strong>{school.schoolName}</strong>{" "}
+                        <span className="badge">{school.institutionType || "SCHOOL"}</span>
                         <div style={{ fontSize: 12, color: "var(--text-muted)" }}>
-                          {school.registrationNumber} • {school.joinCode}
+                          {school.registrationNumber} • {school.institutionCode || school.joinCode}
                         </div>
                       </td>
                       <td>
@@ -326,12 +342,15 @@ export const SuperAdminPage: React.FC<SuperAdminPageProps> = ({
       {selectedSchool && (
         <div className="modal-backdrop">
           <div className="modal-card">
-            <h3 style={{ marginTop: 0 }}>{selectedSchool.schoolName}</h3>
+            <h3 style={{ marginTop: 0 }}>
+              {selectedSchool.schoolName} ({selectedSchool.institutionType || "SCHOOL"})
+            </h3>
             <p style={{ fontSize: 13, color: "var(--text-muted)" }}>
-              Owner: {selectedSchool.ownerName} ({selectedSchool.ownerEmail}) • Principal: {selectedSchool.principalName}
+              Code: {selectedSchool.institutionCode || selectedSchool.joinCode} • Owner: {selectedSchool.ownerName} ({selectedSchool.ownerEmail})
               <br />
-              Doc: {selectedSchool.verificationDocName} • Board: {selectedSchool.affiliationBoard} • Join Code:{" "}
-              {selectedSchool.joinCode}
+              Principal/Admin: {selectedSchool.authorizedAdminName || selectedSchool.principalName} • Doc: {selectedSchool.verificationDocName}
+              <br />
+              Board/University: {selectedSchool.affiliationBoard} • Recognition: {selectedSchool.recognitionDetails || "—"} • Website: {selectedSchool.website || "—"}
             </p>
             <div className="field" style={{ marginBottom: 12 }}>
               <label>Review Notes / Rejection Reason / More Info Message</label>

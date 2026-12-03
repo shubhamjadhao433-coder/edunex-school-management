@@ -77,8 +77,10 @@ import com.example.data.model.AttendanceRecord
 import com.example.data.model.ClassSection
 import com.example.data.model.PersonDocument
 import com.example.data.model.Phase3Analytics
+import com.example.data.model.AccountInviteRecord
 import com.example.data.model.Phase3Permissions
 import com.example.data.model.Phase3Validator
+import com.example.data.model.Phase4bValidator
 import com.example.data.model.School
 import com.example.data.model.SchoolClass
 import com.example.data.model.StaffMember
@@ -88,6 +90,7 @@ import com.example.data.model.Teacher
 import com.example.data.model.TeacherClassAssignment
 import com.example.data.model.TeacherSubjectAssignment
 import com.example.data.model.UserRole
+import com.example.data.model.VerificationStatus
 import com.example.localization.LocalAppStrings
 import com.example.ui.components.BadgeTone
 import com.example.ui.components.EmptyStateCard
@@ -152,11 +155,15 @@ fun Phase3TeachersScreen(
         contactPhone: String,
         onIssued: (String) -> Unit
     ) -> Unit,
+    accountInvites: List<AccountInviteRecord> = emptyList(),
+    onIssueInvite: (Teacher) -> Unit = {},
+    onToggleActivation: (Teacher, Boolean) -> Unit = { _, _ -> },
     onNotify: (String) -> Unit
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
-    val canManage = Phase3Permissions.canManageTeachers(activeRole)
+    val isInstitutionApproved = school.verificationStatus == VerificationStatus.APPROVED.name
+    val canManage = Phase3Permissions.canManageTeachers(activeRole) && isInstitutionApproved
     val canSeeSalary = Phase3Permissions.canViewSensitiveSalaryData(activeRole)
     val canRestrictedDocs = Phase3Permissions.canAccessRestrictedDocuments(activeRole)
 
@@ -169,6 +176,7 @@ fun Phase3TeachersScreen(
     var assigningTeacher by remember { mutableStateOf<Teacher?>(null) }
     var docTargetTeacher by remember { mutableStateOf<Teacher?>(null) }
     var pendingPdfTeacher by remember { mutableStateOf<Pair<Teacher, String>?>(null) }
+    var inviteDialogTeacher by remember { mutableStateOf<Teacher?>(null) }
 
     val savePdfLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/pdf")
@@ -190,6 +198,17 @@ fun Phase3TeachersScreen(
                 cardSerial = serial
             ).onSuccess { onNotify("Saved Teacher ID Card PDF") }
                 .onFailure { onNotify(it.localizedMessage ?: "PDF export failed") }
+        }
+    }
+
+    val exportTeacherIdsCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val csv = Phase4bValidator.buildGeneratedIdsCsv(emptyList(), teachers, accountInvites)
+            PdfExportHelper.writeCsvToUri(context, uri, csv)
+                .onSuccess { onNotify("Exported Teacher Generated IDs CSV") }
+                .onFailure { onNotify(it.localizedMessage ?: "CSV export failed") }
         }
     }
 
@@ -241,6 +260,23 @@ fun Phase3TeachersScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item { Spacer(modifier = Modifier.height(4.dp)) }
+
+            if (!isInstitutionApproved && Phase3Permissions.canManageTeachers(activeRole)) {
+                item {
+                    Card(
+                        modifier = Modifier.widthIn(max = 920.dp),
+                        colors = CardDefaults.cardColors(containerColor = AmberWarning.copy(alpha = 0.14f)),
+                        border = BorderStroke(1.dp, AmberWarning)
+                    ) {
+                        Text(
+                            text = strings.approvalGateBanner,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
 
             item {
                 Column(modifier = Modifier.widthIn(max = 920.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -320,6 +356,11 @@ fun Phase3TeachersScreen(
                                 onClick = { deptFilter = if (deptFilter == dept) "ALL" else dept },
                                 label = { Text(dept) }
                             )
+                        }
+                        if (canManage && teachers.any { it.generatedId.isNotBlank() }) {
+                            OutlinedButton(onClick = { exportTeacherIdsCsvLauncher.launch("teacher_ids_${school.joinCode}.csv") }) {
+                                Text("Export IDs CSV")
+                            }
                         }
                     }
                 }
@@ -407,6 +448,18 @@ fun Phase3TeachersScreen(
                                                 color = MaterialTheme.colorScheme.primary
                                             )
                                         }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 4.dp)) {
+                                            if (teacher.generatedId.isNotBlank()) {
+                                                StatusPillBadge(label = teacher.generatedId, tone = BadgeTone.INFO)
+                                            }
+                                            val actTone = when (teacher.activationStatus) {
+                                                "ACTIVE" -> BadgeTone.SUCCESS
+                                                "INVITED" -> BadgeTone.WARNING
+                                                "DEACTIVATED" -> BadgeTone.DANGER
+                                                else -> BadgeTone.INFO
+                                            }
+                                            StatusPillBadge(label = teacher.activationStatus, tone = actTone)
+                                        }
                                     }
                                 }
                                 StatusPillBadge(
@@ -465,6 +518,15 @@ fun Phase3TeachersScreen(
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text(if (teacher.archived) "Restore" else "Archive")
                                     }
+                                    OutlinedButton(onClick = { inviteDialogTeacher = teacher }) {
+                                        Text(if (teacher.generatedId.isBlank()) "Gen ID" else "ID Code")
+                                    }
+                                    if (teacher.generatedId.isNotBlank()) {
+                                        val isDeactivated = teacher.activationStatus == "DEACTIVATED"
+                                        OutlinedButton(onClick = { onToggleActivation(teacher, isDeactivated) }) {
+                                            Text(if (isDeactivated) "Activate" else "Deactivate")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -490,6 +552,38 @@ fun Phase3TeachersScreen(
                     qual, spec, exp, joinDate, dept, desig, subj, cls, sal, st
                 )
                 showFormDialog = false
+            }
+        )
+    }
+
+    val inviteTeacher = inviteDialogTeacher
+    if (inviteTeacher != null) {
+        val currentTch = teachers.firstOrNull { it.id == inviteTeacher.id } ?: inviteTeacher
+        val inv = accountInvites.firstOrNull { it.entityId == currentTch.id || (currentTch.generatedId.isNotBlank() && it.generatedId == currentTch.generatedId) }
+        AlertDialog(
+            onDismissRequest = { inviteDialogTeacher = null },
+            title = { Text("${strings.generatedIdLabel}: ${currentTch.fullName}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${strings.generatedIdLabel}: ${currentTch.generatedId.ifBlank { "Not generated yet" }}", fontWeight = FontWeight.Bold)
+                    Text("Status: ${currentTch.activationStatus}")
+                    if (inv != null && inv.activationCode.isNotBlank()) {
+                        Text("${strings.activationCodeLabel}: ${inv.activationCode}", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                        Text("Share this Generated ID and one-time Activation Code with the teacher to activate via Google Sign-In.", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text("Issue or reissue a one-time activation code for this teacher.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                if (canManage) {
+                    Button(onClick = { onIssueInvite(currentTch) }) {
+                        Text(if (currentTch.generatedId.isBlank()) "Generate ID & Code" else "Reissue Code")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { inviteDialogTeacher = null }) { Text(strings.cancel) }
             }
         )
     }
